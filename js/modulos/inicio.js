@@ -25,27 +25,46 @@
 
   /* ---------- Utilidades compartidas ---------- */
 
-  function jornadaDe(partido) {
-    const lista = (GL.ctx.jornadas || []).filter(j =>
-      Number(j.numero) === Number(partido.jornada) &&
-      (!partido.grupo_id || !j.grupo_id || j.grupo_id === partido.grupo_id));
+  /* La jornada se resuelve dentro del mismo grupo y torneo. Antes se aceptaba
+     cualquier jornada con el mismo número (por ejemplo, la J2 de Grupo B),
+     lo que inventaba un próximo partido para un jugador del Grupo A. */
+  function jornadaDe(partido, grupoId, torneoId) {
+    const lista = (GL.ctx.jornadas || []).filter(j => {
+      if (!j || j.virtual) return false;
+      if (Number(j.numero) !== Number(partido.jornada)) return false;
+      if (grupoId && j.grupo_id && j.grupo_id !== grupoId) return false;
+      if (torneoId && j.torneo_id && j.torneo_id !== torneoId) return false;
+      return true;
+    });
     return lista.find(j => fechaJornada(j)) || lista[0] || null;
   }
 
   function fechaJornada(jornada) {
-    if (!jornada) return null;
+    if (!jornada || jornada.virtual) return null;
     const valor = jornada.fecha_inicio || jornada.hora_limite || jornada.fecha || null;
     if (!valor) return null;
-    const d = new Date(valor);
+    /* Una fecha sin hora (tipo date de Postgres) se interpreta al mediodía
+       de la zona de referencia, igual que en Calendario. */
+    const texto = String(valor);
+    const d = /^\d{4}-\d{2}-\d{2}$/.test(texto)
+      ? new Date(texto + 'T12:00:00')
+      : new Date(valor);
     return isNaN(d.getTime()) ? null : d;
   }
 
-  function textoFecha(instante) {
+  /* Sólo jornadas programadas o abiertas pueden albergar un próximo partido.
+     Una jornada cerrada nunca es "próxima", aunque tenga fecha futura. */
+  function jornadaVigente(j) {
+    return !!(j && !j.virtual && (j.estado === 'programada' || j.estado === 'abierta'));
+  }
+
+  function textoFecha(instante, zona) {
     if (!instante) return 'Por programar';
-    const p = GL.partesEnZona(instante, CONFIG.ZONA_REFERENCIA);
+    const z = zona || CONFIG.ZONA_REFERENCIA;
+    const p = GL.partesEnZona(instante, z);
     const dos = n => String(n).padStart(2, '0');
-    return GL.fechaLarga(instante) + ' · ' + dos(p.hora) + ':' + dos(p.minuto) +
-      ' (' + CONFIG.ZONA_REFERENCIA + ')';
+    return dos(p.day) + '/' + dos(p.month) + '/' + p.year + ' · ' +
+      dos(p.hour) + ':' + dos(p.minute) + ' (' + z + ')';
   }
 
   function instanteActualizacion(p) {
@@ -60,11 +79,38 @@
       icono('chevron-right', 16) + '</a>';
   }
 
-  function tarjetaPartido(p, jugadorId, instante, esProximo) {
+  /* El contacto del rival se pide sólo para el próximo partido y por la vía
+     autorizada: la RPC sólo devuelve teléfonos de compañeros de grupo. */
+  async function contactoRival(rivalId) {
+    if (!rivalId || !GL.tel) return null;
+    if (GL.esAdmin()) {
+      const propio = GL.jugador(rivalId);
+      return propio && GL.tel.e164Jugador(propio) ? propio : null;
+    }
+    if (typeof sb === 'undefined' || !sb) return null;
+    try {
+      const { data, error } = await sb.rpc('gl_contactos_whatsapp', { p_jugador_ids: [rivalId] });
+      if (error || !data || !data.length) return null;
+      const r = data[0];
+      const base = GL.jugador(rivalId) || {};
+      const datos = Object.assign({}, base, {
+        telefono: r.telefono || '',
+        pais: r.pais || base.pais || '',
+        pais_telefono: r.pais || base.pais_telefono || base.pais || '',
+        nombre_usuario: base.nombre_usuario || GL.nombreJugador(rivalId)
+      });
+      return GL.tel.e164Jugador(datos) ? datos : null;
+    } catch (e) { return null; }
+  }
+
+  function tarjetaPartido(p, jugador, instante, esProximo, contacto) {
+    const jugadorId = jugador && jugador.id;
     const soyLocal = p.local_id === jugadorId;
     const rivalId = soyLocal ? p.visitante_id : p.local_id;
     const rival = GL.jugador(rivalId) || {};
-    const jornada = jornadaDe(p);
+    const grupo = GL.grupoDeJugador(jugadorId);
+    const torneo = GL.torneo();
+    const jornada = jornadaDe(p, grupo && grupo.id, torneo && torneo.id);
     const cuando = instante || fechaJornada(jornada);
     const res = GL.resultado(p);
     const gf = soyLocal ? res.gf : res.gc;
@@ -73,11 +119,20 @@
       ? (cuando ? 'Programado' : 'Pendiente de programación')
       : (gf > gc ? 'Victoria' : gf < gc ? 'Derrota' : 'Empate');
     const tono = res.pendiente ? 'neutral' : gf > gc ? 'green' : gf < gc ? 'red' : 'blue';
+    const zona = (typeof GL._zonaResuelta === 'function' && GL._zonaResuelta(jugador && jugador.zona_horaria)) ||
+      (typeof GL.zonaJugador === 'function' ? GL.zonaJugador(jugador) : CONFIG.ZONA_REFERENCIA) ||
+      CONFIG.ZONA_REFERENCIA;
+    const puesto = soyLocal ? 'LOCAL' : 'VISITANTE';
+    const contactoHTML = esProximo && contacto && typeof GL.linkWhatsapp === 'function'
+      ? '<span class="ini-partido-contacto">' + GL.linkWhatsapp(contacto, GL.nombreJugador(rivalId)) + '</span>'
+      : '';
     return '<article class="ini-partido">' +
       '<div class="ini-partido-cab">' +
         '<span class="badge ' + tono + '">' + icono(res.pendiente ? 'clock' : 'circle-check', 13) +
           esc(desenlace) + '</span>' +
         '<span class="ini-partido-jornada">Jornada ' + Number(p.jornada) + '</span>' +
+        (esProximo && jornada && jornada.estado
+          ? '<span class="badge neutral">' + esc(jornada.estado) + '</span>' : '') +
       '</div>' +
       '<div class="ini-partido-rival">' +
         GL.avatarHTML(rival, 'avatar', 42) +
@@ -86,8 +141,11 @@
           esc(GL.nombrePais(rival.pais) || 'Sin país') + '</small></div>' +
         (res.pendiente ? '' : '<span class="ini-marcador">' + gf + ' : ' + gc + '</span>') +
       '</div>' +
+      '<p class="ini-partido-yo">' + esc(String(jugador && jugador.nombre_usuario || 'Vos').toUpperCase()) +
+        ' · ' + esc(puesto) + '</p>' +
       '<p class="ini-partido-fecha">' + icono('calendar-days', 14) + ' ' +
-        esc(esProximo ? textoFecha(cuando) : (cuando ? GL.fechaLarga(cuando) : 'Sin fecha asignada')) +
+        esc(esProximo ? textoFecha(cuando, zona) : (cuando ? GL.fechaLarga(cuando) : 'Sin fecha asignada')) +
+        contactoHTML +
       '</p>' +
     '</article>';
   }
@@ -157,20 +215,33 @@
     const posicion = grupo ? GL.posicion(id, grupo.id) : null;
     const torneo = GL.torneo();
 
+    const grupoId = grupo && grupo.id;
+    const torneoId = torneo && torneo.id;
     const partidos = await GL.partidos(torneo ? { torneo_id: torneo.id } : {});
-    const mios = partidos.filter(p => p.local_id === id || p.visitante_id === id);
+    /* Un partido sólo pertenece al panel del jugador si está en su grupo. */
+    const mios = partidos.filter(p =>
+      (p.local_id === id || p.visitante_id === id) &&
+      (!grupoId || !p.grupo_id || p.grupo_id === grupoId));
     /* Criterio del módulo Perfil: jornada descendente y fecha de actualización
        como desempate. No se inventa una fecha en public.partidos. */
     const jugados = mios.filter(p => p.estado !== 'pendiente')
       .sort((a, b) => Number(b.jornada) - Number(a.jornada) ||
         instanteActualizacion(b) - instanteActualizacion(a));
-    const pendientes = mios.filter(p => p.estado === 'pendiente');
-    const conFecha = pendientes.map(p => ({ p, instante: fechaJornada(jornadaDe(p)) }))
-      .filter(x => x.instante);
-    const programados = conFecha.filter(x => x.instante.getTime() >= Date.now())
+    const detallados = mios.filter(p => p.estado === 'pendiente').map(p => {
+      const jornada = jornadaDe(p, grupoId, torneoId);
+      return {
+        p, jornada,
+        instante: jornadaVigente(jornada) ? fechaJornada(jornada) : null
+      };
+    });
+    const programados = detallados.filter(x => x.instante && x.instante.getTime() >= Date.now())
       .sort((a, b) => a.instante - b.instante);
-    const sinFecha = pendientes.filter(p => !fechaJornada(jornadaDe(p)));
+    const vencidos = detallados.filter(x => x.instante && x.instante.getTime() < Date.now());
+    const sinFecha = detallados.filter(x => !x.instante);
     const proximo = programados[0] || null;
+    const contacto = proximo
+      ? await contactoRival(proximo.p.local_id === id ? proximo.p.visitante_id : proximo.p.local_id)
+      : null;
     const ultimo = jugados[0] || null;
 
     const estadisticas = fila
@@ -216,7 +287,7 @@
         '<section class="card ini-bloque" aria-labelledby="ini-ultimo">' +
           '<h2 id="ini-ultimo" class="ini-titulo">' + icono('history', 18) + 'Último partido</h2>' +
           (ultimo
-            ? tarjetaPartido(ultimo, id, null, false)
+            ? tarjetaPartido(ultimo, jugador, null, false, null)
             : GL.vacio('Todavía no disputaste ningún partido.', 'clock', null,
                 'Cuando se registre un resultado, va a aparecer acá.')) +
         '</section>' +
@@ -224,12 +295,15 @@
         '<section class="card ini-bloque" aria-labelledby="ini-proximo">' +
           '<h2 id="ini-proximo" class="ini-titulo">' + icono('calendar-clock', 18) + 'Próximo partido</h2>' +
           (proximo
-            ? tarjetaPartido(proximo.p, id, proximo.instante, true)
+            ? tarjetaPartido(proximo.p, jugador, proximo.instante, true, contacto)
             : (sinFecha.length
                 ? GL.vacio('Tenés ' + sinFecha.length + ' partido(s) sin programar.', 'calendar-clock', null,
-                    'La jornada todavía no tiene fecha asignada; no es un encuentro programado.')
-                : GL.vacio('No hay próximos encuentros registrados.', 'calendar-x', null,
-                    'Cuando se programe un partido con fecha, va a aparecer acá.'))) +
+                    'La jornada no tiene fecha vigente o está cerrada; no es un encuentro programado.')
+                : (vencidos.length
+                    ? GL.vacio('Tus ' + vencidos.length + ' partido(s) pendiente(s) son de jornadas cuya fecha ya pasó.',
+                        'calendar-x', null, 'No hay un próximo encuentro programado con fecha futura.')
+                    : GL.vacio('No hay próximos encuentros registrados.', 'calendar-x', null,
+                        'Cuando se programe un partido con fecha, va a aparecer acá.')))) +
         '</section>' +
       '</div>' +
 

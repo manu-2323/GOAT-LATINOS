@@ -216,13 +216,22 @@
       const hoy  = new Date().toISOString().slice(0, 10);
       const nuevas = [];
 
-      /* Jornada abierta: identidad estable por tipo + torneo + jugador + jornada.
-         El texto visible sólo se usa como respaldo para filas históricas. */
-      const jornadaAbierta = typeof GL.jornadaAbiertaNumero === 'function'
-        ? GL.jornadaAbiertaNumero()
-        : (GL.jornadaActual() || {}).numero;
-      if (jornadaAbierta) {
-        const numero = jornadaAbierta;
+      /* Jornada abierta: con el fan-out real, el aviso se escribe al abrir la
+         jornada. Sintetizarlo al cargar crearía notificaciones ficticias y
+         dependientes de que el jugador abra el centro de avisos. El fallback
+         queda sólo para clientes históricos sin el helper de escritura. */
+      let numero = null;
+      if (typeof GL.notificarAperturaJornada !== 'function') {
+        if (typeof GL.jornadaAbiertaDelGrupo === 'function') {
+          const abierta = GL.jornadaAbiertaDelGrupo();
+          numero = abierta ? abierta.numero : null;
+        } else if (typeof GL.jornadaAbiertaNumero === 'function') {
+          numero = GL.jornadaAbiertaNumero();
+        } else {
+          numero = (GL.jornadaActual() || {}).numero;
+        }
+      }
+      if (numero) {
         const titulo = 'Jornada ' + numero + ' abierta';
         const cuerpo = 'Tu jornada ' + numero + ' se encuentra abierta. Consultá tus partidos y coordiná con tu rival.';
         const clave = _claveNotificacion({

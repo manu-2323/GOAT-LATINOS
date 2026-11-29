@@ -1209,6 +1209,64 @@ const GL = {
     return j ? j.numero : null;
   },
 
+  /* La apertura es un hecho del grupo y del torneo, no global: un jugador
+     del Grupo A no puede recibir la jornada abierta del Grupo B. */
+  jornadaAbiertaDelGrupo(grupoId, torneoId) {
+    const gid = grupoId || ((typeof Auth !== 'undefined' && Auth && Auth.jugador && Auth.jugador.id)
+      ? (GL.grupoDeJugador(Auth.jugador.id) || {}).id : null);
+    const tid = torneoId || GL.torneoId();
+    const total = Number(GL.torneo() && GL.torneo().total_jornadas) || CONFIG.JORNADAS_FASE_REGULAR;
+    return GL.ctx.jornadas.find(x =>
+      !x.virtual && x.estado === 'abierta' && x.numero <= total &&
+      (!gid || x.grupo_id === gid) && (!tid || x.torneo_id === tid)) || null;
+  },
+
+  /* Notificación real de apertura: la escribe quien abre la jornada, para los
+     participantes activos de ese grupo. No es un texto de WhatsApp ni se
+     genera al recargar. Usa las políticas existentes (INSERT de administrador)
+     y comprueba la fila persistida para no duplicar. */
+  async notificarAperturaJornada(jornada) {
+    const sin = { creadas: 0, destinatarios: 0 };
+    if (!jornada || typeof sb === 'undefined' || !sb || !GL.esAdmin()) return sin;
+    const tid = jornada.torneo_id || GL.torneoId();
+    const gid = jornada.grupo_id;
+    const numero = Number(jornada.numero);
+    if (!tid || !gid || !numero) return sin;
+    const ids = Array.from(new Set((GL.ctx.miembros || [])
+      .filter(m => m.grupo_id === gid && m.jugador_id)
+      .map(m => m.jugador_id)));
+    if (!ids.length) return sin;
+
+    const grupo = GL.grupo(gid);
+    const letra = grupo ? GL.letraGrupo(grupo) : '';
+    const titulo = 'Jornada ' + numero + ' abierta';
+    const cuerpo = 'Tu jornada ' + numero + ' se encuentra abierta. Consultá tus partidos y coordiná con tu rival.' +
+      (letra ? ' Grupo ' + letra + '.' : '');
+    let creadas = 0;
+    for (const id of ids) {
+      try {
+        const { data: previas, error: errorPrevias } = await sb.from('notificaciones')
+          .select('titulo,cuerpo,tipo,torneo_id')
+          .eq('jugador_id', id).eq('tipo', 'jornada_abierta');
+        if (errorPrevias) throw errorPrevias;
+        const yaExiste = (previas || []).some(n => {
+          const texto = String(n.titulo || '') + ' ' + String(n.cuerpo || '');
+          const m = /jornada\s*#?\s*(\d{1,3})/i.exec(texto);
+          return m && Number(m[1]) === numero;
+        });
+        if (yaExiste) continue;
+        const { error } = await sb.from('notificaciones').insert([{
+          jugador_id: id, torneo_id: tid, tipo: 'jornada_abierta',
+          titulo, cuerpo, link_hash: 'fixture', leida: false
+        }]);
+        if (!error) creadas++;
+      } catch (e) {
+        console.warn('[GL] notificarAperturaJornada:', e && e.message);
+      }
+    }
+    return { creadas, destinatarios: ids.length };
+  },
+
   esAdmin() {
     return !!(typeof Auth !== 'undefined' && Auth && Auth.usuario && Auth.jugador && Auth.jugador.rol === 'admin');
   },

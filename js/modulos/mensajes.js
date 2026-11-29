@@ -22,9 +22,14 @@
       await GL.cargarContexto(true);
       const grupos = GL.grupos(), total = (GL.torneo() && Number(GL.torneo().total_jornadas)) || 22;
       if (!Mod.grupoId || !grupos.some(g => g.id === Mod.grupoId)) Mod.grupoId = grupos[0] && grupos[0].id;
-      const jn = Mod.jornada || GL.jornadaActual().numero;
-      const jdata = (GL.ctx.jornadas || []).find(j =>
-        j.torneo_id === (GL.torneo() && GL.torneo().id) && j.grupo_id === Mod.grupoId && j.numero === jn);
+      const tid = GL.torneo() && GL.torneo().id;
+      const delGrupo = (GL.ctx.jornadas || []).filter(j =>
+        j.torneo_id === tid && j.grupo_id === Mod.grupoId && !j.virtual);
+      const jn = Mod.jornada ||
+        (delGrupo.find(j => j.estado === 'abierta') || {}).numero ||
+        (delGrupo.slice().sort((a, b) => b.numero - a.numero)[0] || {}).numero ||
+        GL.jornadaActual().numero;
+      const jdata = delGrupo.find(j => j.numero === jn);
       const estadoJornada = jdata ? (jdata.estado === 'cerrada' ? 'Cerrada' : 'Abierta') : 'Sin dato';
       const letra = GL.grupo(Mod.grupoId) ? GL.letraGrupo(GL.grupo(Mod.grupoId)) : '—';
 
@@ -86,6 +91,7 @@
                 '<textarea class="input texto-mensaje m8-texto" id="msg-texto" readonly></textarea></label>' +
               '<div class="m8-wa"><div class="m8-wa-head">' + icono('message-circle', 14) + 'Vista previa en WhatsApp</div>' +
                 '<pre id="msg-preview" class="m8-wa-cuerpo"></pre></div>' +
+              '<div id="m8-detalle-admin" class="m8-detalle-admin" aria-live="polite"></div>' +
               '<div class="m8-acciones">' +
                 '<button type="button" class="btn sec" data-descargar>' + icono('download', 16) + 'Descargar .txt</button>' +
                 '<button type="button" class="btn sec" data-wa>' + icono('send', 16) + 'Enviar por WhatsApp</button>' +
@@ -107,6 +113,13 @@
         const resultado = await generar(Mod.tipo, grupoSel.value, Number(jornadaSel.value));
         txt.value = resultado.texto;
         vista.textContent = resultado.texto;
+        const detalle = el.querySelector('#m8-detalle-admin');
+        if (detalle) {
+          detalle.innerHTML = resultado.detalle && resultado.detalle.length
+            ? '<strong>' + icono('info', 14) + ' Detalle administrativo</strong>' +
+              '<ul>' + resultado.detalle.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>'
+            : '';
+        }
         const bloqueado = resultado.problemas.length > 0;
         estado.className = 'm8-estado ' + (bloqueado ? 'bloqueado' : 'verificado');
         estado.innerHTML = bloqueado
@@ -171,8 +184,9 @@
     return nombres.slice(0, max).join(', ') + (nombres.length > max ? ' y ' + (nombres.length - max) + ' más' : '');
   }
 
-  /* Horarios reales: el instante guardado en la jornada se convierte a cada zona. */
-  function horariosTexto(ids, inicio, limite) {
+  /* Un solo bloque horario: la ventana de referencia y, sólo si difiere,
+     las conversiones por zona. Antes se repetía la misma ventana dos veces. */
+  function zonasParticipantes(ids) {
     const porZona = {};
     Array.from(new Set(ids)).forEach(id => {
       const j = GL.jugador(id);
@@ -182,11 +196,19 @@
       const nombre = GL.nombreJugador(id);
       if (!porZona[zona].includes(nombre)) porZona[zona].push(nombre);
     });
-    const lineas = Object.entries(porZona).map(([zona, nombres]) =>
-      '· ' + nombres.join(', ') + ': ' +
-      GL.fechaHoraEnZona(inicio, zona) + ' – ' + GL.fechaHoraEnZona(limite, zona) +
-      ' · ' + GL.etiquetaZona(zona) + ' (' + GL.offsetZona(inicio, zona) + ')');
-    return lineas.length ? lineas.join('\n') : 'Horarios por definir.';
+    return Object.entries(porZona).map(([zona, nombres]) => ({ zona, nombres }));
+  }
+
+  function horariosApertura(ids, inicio, limite) {
+    const ref = CONFIG.ZONA_REFERENCIA;
+    const rango = zona => GL.fechaHoraEnZona(inicio, zona) + ' – ' + GL.fechaHoraEnZona(limite, zona) +
+      ' · ' + GL.etiquetaZona(zona) + ' (' + GL.offsetZona(inicio, zona) + ')';
+    const lineas = ['· ' + rango(ref) + ' — zona de referencia de la liga'];
+    zonasParticipantes(ids).forEach(entry => {
+      if (entry.zona === ref) return;
+      lineas.push('· ' + entry.nombres.join(', ') + ': ' + rango(entry.zona));
+    });
+    return lineas.join('\n');
   }
 
   function enfrentamientos(partidos) {
@@ -241,25 +263,41 @@
     return problemas;
   }
 
+  /* Texto único para el participante: todo sale de los datos del grupo y de
+     la jornada elegida. El detalle organizativo se muestra aparte, en la UI. */
   function plantillaApertura(ctx) {
     const torneo = ctx.torneo, total = ctx.total, jornada = ctx.jornada;
-    const letra = GL.letraGrupo(GL.grupo(ctx.grupoId));
-    const ptsTemporada = total * 18;
-    return 'JORNADA ABIERTA — ' + String(torneo.nombre || CONFIG.NOMBRE_LIGA).toUpperCase() + '\n' +
-      'TEMPORADA: ' + String(torneo.temporada || '—') + '\n' +
-      'GRUPO: ' + letra + '\n' +
-      'JORNADA: #' + jornada + ' / #' + total + '\n' +
-      'PUNTOS EN DISPUTA: #18 / #' + ptsTemporada + '\n\n' +
-      'INICIO: ' + GL.fechaHoraEnZona(ctx.inicio, CONFIG.ZONA_REFERENCIA) +
-        ' · ' + GL.etiquetaZona(CONFIG.ZONA_REFERENCIA) + ' (' + GL.offsetZona(ctx.inicio, CONFIG.ZONA_REFERENCIA) + ')\n' +
-      'HORA LÍMITE: ' + GL.fechaHoraEnZona(ctx.limite, CONFIG.ZONA_REFERENCIA) +
-        ' · ' + GL.etiquetaZona(CONFIG.ZONA_REFERENCIA) + ' (' + GL.offsetZona(ctx.limite, CONFIG.ZONA_REFERENCIA) + ')\n\n' +
-      'ENFRENTAMIENTOS (6):\n' + enfrentamientos(ctx.partidos) + '\n\n' +
-      'HORARIOS CONVERTIDOS POR JUGADOR:\n' + horariosTexto(ctx.participantes, ctx.inicio, ctx.limite) + '\n\n' +
-      'REGLAMENTO APLICABLE:\n' + ctx.reglamento + '\n\n' +
-      'Al finalizar el tiempo reglamentario se publicarán los marcadores y las estadísticas. ' +
-      'Cualquier partido no jugado se resolverá según el reglamento.\n\n' +
-      'Buena suerte a todos los participantes.';
+    const grupo = GL.grupo(ctx.grupoId);
+    const nombreGrupo = grupo && grupo.nombre ? String(grupo.nombre) : 'Grupo ' + GL.letraGrupo(grupo);
+    const cantidad = ctx.partidos.length;
+    const puntos = cantidad * 3;
+    const puntosTemporada = total * puntos;
+    const miembros = (GL.ctx.miembros || []).filter(m => m.grupo_id === ctx.grupoId).length;
+    return 'JORNADA ' + jornada + ' · ' + nombreGrupo.toUpperCase() + '\n' +
+      String(torneo.nombre || CONFIG.NOMBRE_LIGA).toUpperCase() +
+        ' · TEMPORADA ' + String(torneo.temporada || '—') + '\n\n' +
+      'Jornada ' + jornada + ' de ' + total + ' · ' + cantidad + ' partidos · ' +
+        miembros + ' jugadores en el grupo.\n' +
+      'Hasta ' + puntos + ' puntos en disputa (3 por partido; ' +
+        puntosTemporada + ' en la temporada).\n\n' +
+      'HORARIO\n' + horariosApertura(ctx.participantes, ctx.inicio, ctx.limite) + '\n\n' +
+      'ENFRENTAMIENTOS (' + cantidad + ')\n' + enfrentamientos(ctx.partidos) + '\n\n' +
+      'REGLAMENTO\n' + String(ctx.reglamento).trim();
+  }
+
+  function detalleApertura(ctx) {
+    const grupo = GL.grupo(ctx.grupoId);
+    const zonas = zonasParticipantes(ctx.participantes);
+    return [
+      'Fuente: torneo activo, jornadas, partidos y miembros del grupo.',
+      'Grupo: ' + (grupo && grupo.nombre ? grupo.nombre : '—') +
+        ' · Jornada ' + ctx.jornada + ' / ' + ctx.total,
+      'Partidos: ' + ctx.partidos.length + ' · Participantes: ' + ctx.participantes.length,
+      'Zonas verificadas: ' + (zonas.length ? zonas.map(z => z.zona).join(', ') : 'ninguna'),
+      'Reglamento: ' + (String(ctx.reglamento).trim()
+        ? 'tomado de la configuración del torneo.' : 'sin dato (el mensaje queda bloqueado).'),
+      'Este detalle es interno: no se copia ni se envía por WhatsApp.'
+    ];
   }
 
   function plantillaCierre(ctx) {
@@ -400,6 +438,7 @@
     if (problemas.length) {
       return {
         problemas,
+        detalle: [],
         texto: 'MENSAJE NO DISPONIBLE — DATOS SIN VERIFICAR\n\n' +
           'Motivos:\n' + problemas.map((p, i) => (i + 1) + '. ' + p).join('\n') +
           '\n\nCorregí estos puntos en Administración, Jornadas o Perfil según corresponda y volvé a generar el mensaje.'
@@ -412,6 +451,7 @@
     };
     return {
       problemas: [],
+      detalle: tipo === 'apertura' ? detalleApertura(ctx) : [],
       texto: tipo === 'apertura' ? plantillaApertura(ctx) : plantillaCierre(ctx)
     };
   }

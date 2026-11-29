@@ -4210,3 +4210,74 @@ input[type="checkbox"]:not(.toggle input),input[type="radio"]:not(.toggle input)
   .leyenda-items{gap:6px 10px}
   .leyenda-item{font-size:11px}
 }
+
+/* =====================================================================
+   Selector de jugadores con búsqueda (carga manual de jornadas).
+   Muestra bandera + usuario + grupo; nunca teléfono.
+   ===================================================================== */
+.gl-picker{position:relative;min-width:0}
+.gl-picker-campo{overflow:visible}
+.gl-picker-control{
+  display:flex;align-items:center;gap:8px;cursor:pointer;
+  min-height:44px;padding:6px 10px;white-space:nowrap
+}
+.gl-picker-control:focus-visible{outline:none;border-color:var(--gl-brand-text);box-shadow:var(--gl-focus-ring)}
+.gl-picker-ico,.gl-picker-flecha{display:inline-flex;flex:none;color:var(--gl-text-tertiary,var(--text-secondary))}
+.gl-picker-valor{display:flex;align-items:center;gap:8px;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.gl-picker-vacio{color:var(--gl-text-tertiary,var(--text-secondary))}
+.gl-picker-jugador{display:inline-flex;align-items:center;gap:8px;min-width:0}
+.gl-picker-jugador .bandera{flex:none}
+.gl-picker-datos{display:flex;flex-direction:column;min-width:0;line-height:1.2}
+.gl-picker-datos strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gl-picker-datos small{font-size:11px;color:var(--gl-text-tertiary,var(--text-secondary));white-space:nowrap}
+.gl-picker-limpiar{
+  display:inline-flex;align-items:center;justify-content:center;flex:none;
+  width:24px;height:24px;border:0;border-radius:6px;background:transparent;
+  color:var(--gl-text-tertiary,var(--text-secondary));cursor:pointer
+}
+.gl-picker-limpiar:hover{background:var(--bg-hover);color:var(--gl-text)}
+.gl-picker-panel{
+  position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:9500;
+  min-width:240px;padding:8px;background:var(--gl-surface-1);
+  border:1px solid var(--gl-border-strong,var(--gl-border));
+  border-radius:var(--gl-radius-sm);box-shadow:0 18px 48px rgba(0,0,0,.7)
+}
+.gl-picker-buscar{display:flex;align-items:center;gap:8px;padding:0 6px;margin-bottom:6px;color:var(--gl-text-tertiary,var(--text-secondary))}
+.gl-picker-buscar svg{flex:none}
+.gl-picker-buscar .input{min-height:36px;padding:6px 8px}
+.gl-picker-opciones{display:flex;flex-direction:column;gap:2px;max-height:248px;overflow-y:auto}
+.gl-picker-opcion{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  width:100%;min-height:44px;padding:6px 8px;border:1px solid transparent;
+  border-radius:8px;background:transparent;color:var(--gl-text);
+  cursor:pointer;text-align:left
+}
+.gl-picker-opcion:hover,.gl-picker-opcion.activo{background:var(--bg-hover)}
+.gl-picker-opcion.seleccionada{border-color:var(--gl-brand-ring);background:rgba(239,68,68,.08)}
+.gl-picker-check{display:inline-flex;flex:none;color:var(--gl-brand-text)}
+@media(max-width:720px){
+  .gl-picker-panel{position:fixed;left:12px;right:12px;top:auto;bottom:12px;min-width:0;max-height:72vh}
+  .gl-picker-opciones{max-height:56vh}
+}
+
+/* Detalle interno del generador de mensajes: nunca se copia al portapapeles. */
+.m8-detalle-admin{
+  margin-top:10px;padding:10px 12px;border-radius:var(--gl-radius-sm);
+  border:1px dashed var(--gl-border);background:var(--gl-surface-2);
+  font-size:12px;color:var(--gl-text-secondary,var(--text-secondary))
+}
+.m8-detalle-admin strong{display:flex;align-items:center;gap:6px;color:var(--gl-text)}
+.m8-detalle-admin ul{margin:6px 0 0;padding-left:18px;display:grid;gap:2px}
+
+/* Tarjeta de próximo partido: jugador, condición local/visitante y contacto. */
+.ini-partido-yo{
+  margin:10px 0 0;padding-top:8px;border-top:1px solid var(--gl-border);
+  font-size:11px;letter-spacing:.05em;color:var(--gl-text-tertiary,var(--text-secondary))
+}
+.ini-partido-contacto{display:inline-flex;align-items:center;margin-left:auto}
+.ini-partido-contacto .wa-link{min-height:32px;padding:4px 8px}
+@media(max-width:720px){
+  .ini-partido-cab{flex-wrap:wrap}
+  .ini-partido-contacto{margin-left:0}
+  .ini-partido-fecha{flex-wrap:wrap;row-gap:6px}
+}

@@ -107,7 +107,7 @@ describe('Módulo Inicio — panel principal', () => {
       miembros: [{ jugador_id: 'j1', grupo_id: 'g1' }],
       jornadas: [
         { numero: 1, grupo_id: 'g1', estado: 'cerrada', fecha: '2026-01-01' },
-        { numero: 2, grupo_id: 'g1', estado: 'cerrada', fecha_inicio: manana }
+        { numero: 2, grupo_id: 'g1', estado: 'programada', fecha_inicio: manana }
       ],
       clasificacion: [{
         jugador_id: 'j1', grupo_id: 'g1', pj: 1, pg: 1, pe: 0, pp: 0,
@@ -124,10 +124,73 @@ describe('Módulo Inicio — panel principal', () => {
     expect(texto).toContain('Próximo partido');
     expect(texto).toContain('Mis estadísticas');
     expect(texto).toContain('Victoria');
-    /* La jornada está cerrada, pero tiene fecha futura: sigue siendo próxima. */
+    /* La jornada está programada con fecha futura: es un próximo partido real. */
     expect(texto).toContain('Programado');
+    expect(texto).toContain('programada');
+    expect(texto).toContain('YO · VISITANTE');
     expect(texto).toContain('RIVAL');
     expect(el.querySelector('a[href="#tabla"]')).not.toBeNull();
+  });
+
+  it('no inventa un próximo partido con la jornada abierta de otro grupo', async () => {
+    const mod = cargarModulo();
+    const manana = new Date(Date.now() + 86400000).toISOString();
+    window.Auth.usuario = { id: 'u-jugador' };
+    window.Auth.jugador = { id: 'j1' };
+    window.GL.partidos = async () => [
+      { id: 'p2', jornada: 2, local_id: 'j2', visitante_id: 'j1', estado: 'pendiente' }
+    ];
+    window.GL.ctx = {
+      torneo: { id: 't1', nombre: 'Liga de prueba', temporada: '2026' },
+      jugadores: [
+        { id: 'j1', nombre_usuario: 'YO', pais: 'NI' },
+        { id: 'j2', nombre_usuario: 'RIVAL', pais: 'NI' }
+      ],
+      grupos: [{ id: 'g1', nombre: 'Grupo A' }, { id: 'g2', nombre: 'Grupo B' }],
+      miembros: [{ jugador_id: 'j1', grupo_id: 'g1' }],
+      jornadas: [
+        { numero: 2, grupo_id: 'g2', torneo_id: 't1', estado: 'abierta', fecha_inicio: manana }
+      ],
+      clasificacion: []
+    };
+    window.GL.grupoDeJugador = () => window.GL.ctx.grupos[0];
+    window.GL.posicion = () => null;
+
+    const el = document.createElement('div');
+    await mod.render(el);
+    expect(el.textContent).toContain('Tenés 1 partido(s) sin programar.');
+    expect(el.textContent).not.toContain('Programado');
+    expect(el.textContent).not.toContain('RIVAL Nicaragua');
+  });
+
+  it('no muestra como próxima una jornada cerrada aunque tenga fecha futura', async () => {
+    const mod = cargarModulo();
+    const manana = new Date(Date.now() + 86400000).toISOString();
+    window.Auth.usuario = { id: 'u-jugador' };
+    window.Auth.jugador = { id: 'j1' };
+    window.GL.partidos = async () => [
+      { id: 'p2', jornada: 2, local_id: 'j2', visitante_id: 'j1', estado: 'pendiente' }
+    ];
+    window.GL.ctx = {
+      torneo: { id: 't1', nombre: 'Liga de prueba', temporada: '2026' },
+      jugadores: [
+        { id: 'j1', nombre_usuario: 'YO', pais: 'NI' },
+        { id: 'j2', nombre_usuario: 'RIVAL', pais: 'NI' }
+      ],
+      grupos: [{ id: 'g1', nombre: 'Grupo A' }],
+      miembros: [{ jugador_id: 'j1', grupo_id: 'g1' }],
+      jornadas: [
+        { numero: 2, grupo_id: 'g1', torneo_id: 't1', estado: 'cerrada', fecha_inicio: manana }
+      ],
+      clasificacion: []
+    };
+    window.GL.grupoDeJugador = () => window.GL.ctx.grupos[0];
+    window.GL.posicion = () => null;
+
+    const el = document.createElement('div');
+    await mod.render(el);
+    expect(el.textContent).toContain('La jornada no tiene fecha vigente o está cerrada');
+    expect(el.textContent).not.toContain('Programado');
   });
 
   it('explica el estado vacío cuando la cuenta no tiene jugador vinculado', async () => {

@@ -313,7 +313,9 @@
       '</div>' +
 
       '<div class="cal-bloques">' +
-        htmlProximos(d) + htmlPendientes(d) +
+        /* El detalle de partidos pendientes por jornada es una herramienta
+           de programación de la dirección del torneo. */
+        htmlProximos(d) + (d.admin ? htmlPendientes(d) : '') +
       '</div>' +
       '<div class="cal-bloques">' +
         htmlHistorial(d) + htmlDisponibilidad(d) +
@@ -911,7 +913,13 @@
         GL.auditoria && GL.auditoria.registrar('calendario_jornada_abierta', 'jornada', null, {
           numero, grupo: d.grupo ? d.grupo.nombre : '?'
         });
-        GL.notificar('Jornada ' + numero + ' abierta.', 'exito');
+        const aviso = typeof GL.notificarAperturaJornada === 'function'
+          ? await GL.notificarAperturaJornada({
+              torneo_id: d.torneo.id, grupo_id: Mod.grupoId, numero
+            })
+          : { creadas: 0 };
+        GL.notificar('Jornada ' + numero + ' abierta.' +
+          (aviso.creadas ? ' ' + aviso.creadas + ' notificación(es) enviada(s).' : ''), 'exito');
       } else {
         GL.auditoria && GL.auditoria.registrar('jornada_cerrada', 'jornada', null, {
           numero, grupo: d.grupo ? d.grupo.nombre : '?', partidos_resueltos: resueltos
@@ -1063,7 +1071,7 @@
       '<td>' + esc(etiquetaEstado(j)) + '</td>' +
       '<td>' + esc(j.inicio ? fechaCompletaEnZona(j.inicio, Mod.zona) : 'Por programar') + '</td>' +
       '<td>' + esc(j.limite ? fechaCompletaEnZona(j.limite, Mod.zona) : 'Por programar') + '</td>' +
-      '<td>' + esc(j.pendientes) + '</td></tr>').join('');
+      (d.admin ? '<td>' + esc(j.pendientes) + '</td>' : '') + '</tr>').join('');
     const partidos = d.proximos.map(p => {
       const local = GL.nombreJugador(p.local_id);
       const visita = GL.nombreJugador(p.visitante_id);
@@ -1079,7 +1087,7 @@
         '<p>Generado: ' + esc(fechaCompletaEnZona(new Date(), Mod.zona)) + '</p>' +
       '</div>' +
       '<table class="cal-print-tabla"><thead><tr><th>Jornada</th><th>Estado</th>' +
-        '<th>Apertura</th><th>Fecha límite</th><th>Pendientes</th></tr></thead>' +
+        '<th>Apertura</th><th>Fecha límite</th>' + (d.admin ? '<th>Pendientes</th>' : '') + '</tr></thead>' +
         '<tbody>' + filas + '</tbody></table>' +
       '<h2>Próximos enfrentamientos</h2>' +
       (partidos ? '<ul>' + partidos + '</ul>' : '<p>Sin partidos pendientes.</p>') +

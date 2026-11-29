@@ -78,11 +78,16 @@
       String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear();
   }
 
-  // Convierte DD/MM/YYYY a YYYY-MM-DD (tipo date de Postgres). null si no es válida.
+  // Acepta DD/MM/YYYY o YYYY-MM-DD (input[type=date]) y devuelve YYYY-MM-DD.
+  // La validación usa UTC para no desplazar el día por la zona horaria local.
   function fechaDDMMYYYYaISO(valor) {
-    const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(valor || '').trim());
-    if (!m) return null;
-    const d = Number(m[1]), mes = Number(m[2]), anio = Number(m[3]);
+    const texto = String(valor || '').trim();
+    const barra = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(texto);
+    const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(texto);
+    let d, mes, anio;
+    if (barra) { d = Number(barra[1]); mes = Number(barra[2]); anio = Number(barra[3]); }
+    else if (iso) { anio = Number(iso[1]); mes = Number(iso[2]); d = Number(iso[3]); }
+    else return null;
     if (d < 1 || mes < 1 || mes > 12 || anio < 1900) return null;
     const f = new Date(Date.UTC(anio, mes - 1, d));
     if (f.getUTCFullYear() !== anio || f.getUTCMonth() !== mes - 1 || f.getUTCDate() !== d) return null;
@@ -1327,28 +1332,189 @@
         icono(ico, 18) + titulo + '</div>' + cuerpo + '</div>';
   }
 
-  function opcionesJugadoresGrupo(grupoId, seleccionado) {
-    const lista = GL.jugadores(grupoId);
-    return '<option value="">Selecciona un jugador</option>' +
-      lista.map(j => {
-        const g = GL.grupoDeJugador(j.id);
-        const etiqueta = (g ? 'Grupo ' + GL.letraGrupo(g) + ' · ' : '') +
-          String(j.nombre_usuario || '').toUpperCase() + ' · ' + telefonoLegible(j);
-        return '<option value="' + esc(j.id) + '"' + (seleccionado === j.id ? ' selected' : '') +
-          ' title="' + esc(etiqueta) + '">' + esc(etiqueta) + '</option>';
-      }).join('');
+  /* ── Selector de jugadores con búsqueda ─────────────────────────────
+     Reemplaza los <select> de carga manual. Muestra bandera + usuario +
+     grupo, nunca teléfono. El id elegido sigue viviendo en el input
+     oculto [data-local]/[data-visita] para no cambiar el guardado. */
+  function normalizarPicker(valor) {
+    return String(valor || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  }
+
+  function etiquetaJugadorPicker(j) {
+    const g = GL.grupoDeJugador(j.id);
+    return '<span class="gl-picker-jugador">' + GL.banderaHTML(j.pais, 18) +
+      '<span class="gl-picker-datos"><strong>' + esc(String(j.nombre_usuario || '').toUpperCase()) + '</strong>' +
+      '<small>' + (g ? 'Grupo ' + esc(GL.letraGrupo(g)) : 'Sin grupo') + '</small></span></span>';
+  }
+
+  function pickerJugadorHTML(tipo, etiqueta, grupoId, seleccionado) {
+    const j = seleccionado ? GL.jugador(seleccionado) : null;
+    return '<div class="campo gl-picker-campo" style="margin:0;flex:1"><span>' + esc(etiqueta) + '</span>' +
+      '<div class="gl-picker" data-picker="' + tipo + '" data-grupo="' + esc(grupoId) + '">' +
+        '<input type="hidden" data-' + tipo + ' value="' + esc(seleccionado || '') + '">' +
+        '<div class="gl-picker-control input" data-picker-control role="combobox" tabindex="0" ' +
+          'aria-haspopup="listbox" aria-expanded="false">' +
+          '<span class="gl-picker-ico">' + icono('search', 16) + '</span>' +
+          '<span class="gl-picker-valor" data-picker-valor>' +
+            (j ? etiquetaJugadorPicker(j) : '<span class="gl-picker-vacio">Selecciona un jugador</span>') +
+          '</span>' +
+          (j ? '<button type="button" class="gl-picker-limpiar" data-picker-limpiar ' +
+             'title="Limpiar selección" aria-label="Limpiar selección">' + icono('x', 14) + '</button>' : '') +
+          '<span class="gl-picker-flecha">' + icono('chevron-down', 16) + '</span>' +
+        '</div>' +
+        '<div class="gl-picker-panel oculto" data-picker-panel role="listbox">' +
+          '<label class="gl-picker-buscar">' + icono('search', 16) +
+            '<input type="text" class="input" data-picker-buscar placeholder="Buscar por nombre…" ' +
+              'autocomplete="off" aria-label="Buscar jugador">' +
+          '</label>' +
+          '<div class="gl-picker-opciones" data-picker-opciones></div>' +
+        '</div>' +
+      '</div></div>';
   }
 
   function filaPartidoHTML(grupoId, datos) {
     const d = datos || {};
     return '<div class="campo-row" data-fila-partido style="align-items:end">' +
-      '<label class="campo" style="margin:0;flex:1"><span>Local</span>' +
-        '<select class="input" data-local>' + opcionesJugadoresGrupo(grupoId, d.local) + '</select></label>' +
-      '<label class="campo" style="margin:0;flex:1"><span>Visitante</span>' +
-        '<select class="input" data-visita>' + opcionesJugadoresGrupo(grupoId, d.visitante) + '</select></label>' +
+      pickerJugadorHTML('local', 'Local', grupoId, d.local) +
+      pickerJugadorHTML('visita', 'Visitante', grupoId, d.visitante) +
       '<button type="button" class="btn-icon" data-quitar-partido title="Quitar partido" aria-label="Quitar partido">' +
         icono('x', 16) + '</button>' +
       '</div>';
+  }
+
+  function renderPickerOpciones(picker, filtro) {
+    const zona = picker.querySelector('[data-picker-opciones]');
+    if (!zona) return;
+    const hidden = picker.querySelector('input[type=hidden]');
+    const actual = hidden ? hidden.value : '';
+    const q = normalizarPicker(filtro);
+    const lista = GL.jugadores(picker.dataset.grupo || '')
+      .filter(j => !q || normalizarPicker(j.nombre_usuario).includes(q));
+    picker._opciones = lista.map(j => j.id);
+    picker._activo = -1;
+    if (!lista.length) {
+      zona.innerHTML = '<p class="gl-picker-vacio">Sin coincidencias</p>';
+      return;
+    }
+    zona.innerHTML = lista.map(j =>
+      '<button type="button" class="gl-picker-opcion' + (j.id === actual ? ' seleccionada' : '') + '" ' +
+        'data-picker-id="' + esc(j.id) + '" role="option" aria-selected="' + (j.id === actual ? 'true' : 'false') + '">' +
+        etiquetaJugadorPicker(j) + (j.id === actual ? '<span class="gl-picker-check">' + icono('check', 16) + '</span>' : '') +
+      '</button>').join('');
+  }
+
+  function cerrarPickers(excepto) {
+    document.querySelectorAll('.gl-picker.abierto').forEach(p => {
+      if (p === excepto) return;
+      p.classList.remove('abierto');
+      const panel = p.querySelector('[data-picker-panel]');
+      if (panel) panel.classList.add('oculto');
+      const control = p.querySelector('[data-picker-control]');
+      if (control) control.setAttribute('aria-expanded', 'false');
+    });
+  }
+
+  function abrirPicker(picker) {
+    cerrarPickers(picker);
+    picker.classList.add('abierto');
+    const panel = picker.querySelector('[data-picker-panel]');
+    const control = picker.querySelector('[data-picker-control]');
+    if (panel) panel.classList.remove('oculto');
+    if (control) control.setAttribute('aria-expanded', 'true');
+    const buscar = picker.querySelector('[data-picker-buscar]');
+    if (buscar) { buscar.value = ''; renderPickerOpciones(picker, ''); buscar.focus(); }
+  }
+
+  function seleccionarPicker(picker, id) {
+    const hidden = picker.querySelector('input[type=hidden]');
+    if (!hidden) return;
+    hidden.value = id || '';
+    const j = id ? GL.jugador(id) : null;
+    const valor = picker.querySelector('[data-picker-valor]');
+    if (valor) valor.innerHTML = j ? etiquetaJugadorPicker(j) : '<span class="gl-picker-vacio">Selecciona un jugador</span>';
+    const control = picker.querySelector('[data-picker-control]');
+    if (control) {
+      control.querySelectorAll('[data-picker-limpiar]').forEach(b => b.remove());
+      const flecha = control.querySelector('.gl-picker-flecha');
+      if (j && flecha) flecha.insertAdjacentHTML('beforebegin',
+        '<button type="button" class="gl-picker-limpiar" data-picker-limpiar ' +
+        'title="Limpiar selección" aria-label="Limpiar selección">' + icono('x', 14) + '</button>');
+    }
+    cerrarPickers();
+    hidden.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  function moverPicker(picker, paso) {
+    const opcs = Array.from(picker.querySelectorAll('[data-picker-id]'));
+    if (!opcs.length) return;
+    const actual = picker._activo == null ? -1 : picker._activo;
+    const siguiente = (actual + paso + opcs.length) % opcs.length;
+    opcs.forEach((b, i) => b.classList.toggle('activo', i === siguiente));
+    picker._activo = siguiente;
+    opcs[siguiente].scrollIntoView({ block: 'nearest' });
+  }
+
+  let _pickersGlobalesEnlazados = false;
+  function enlazarPickersGlobal() {
+    if (_pickersGlobalesEnlazados) return;
+    _pickersGlobalesEnlazados = true;
+    document.addEventListener('click', e => {
+      if (!e.target.closest('.gl-picker')) cerrarPickers();
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') cerrarPickers();
+    });
+  }
+
+  function enlazarPickersFila(cont) {
+    enlazarPickersGlobal();
+    cont.querySelectorAll('[data-picker]').forEach(picker => {
+      if (picker._enlazado) return;
+      picker._enlazado = true;
+      const control = picker.querySelector('[data-picker-control]');
+      const buscar = picker.querySelector('[data-picker-buscar]');
+
+      if (control) {
+        control.addEventListener('click', e => {
+          if (e.target.closest('[data-picker-limpiar]')) return;
+          picker.classList.contains('abierto') ? cerrarPickers() : abrirPicker(picker);
+        });
+        control.addEventListener('keydown', e => {
+          if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+            e.preventDefault(); abrirPicker(picker);
+          }
+        });
+      }
+      control && control.addEventListener('click', e => {
+        const limpiar = e.target.closest('[data-picker-limpiar]');
+        if (!limpiar) return;
+        e.stopPropagation();
+        seleccionarPicker(picker, '');
+      });
+      if (buscar) {
+        buscar.addEventListener('input', () => {
+          picker._activo = -1;
+          renderPickerOpciones(picker, buscar.value);
+        });
+        buscar.addEventListener('keydown', e => {
+          const opcs = Array.from(picker.querySelectorAll('[data-picker-id]'));
+          if (e.key === 'ArrowDown') { e.preventDefault(); moverPicker(picker, 1); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); moverPicker(picker, -1); }
+          else if (e.key === 'Enter') {
+            e.preventDefault();
+            const elegida = opcs[picker._activo >= 0 ? picker._activo : 0];
+            if (elegida) seleccionarPicker(picker, elegida.dataset.pickerId);
+          } else if (e.key === 'Escape') {
+            e.preventDefault(); cerrarPickers(); control && control.focus();
+          }
+        });
+      }
+      const opciones = picker.querySelector('[data-picker-opciones]');
+      if (opciones) opciones.addEventListener('click', e => {
+        const b = e.target.closest('[data-picker-id]');
+        if (b) { e.stopPropagation(); seleccionarPicker(picker, b.dataset.pickerId); }
+      });
+    });
   }
 
   function jornadasGuardadasHTML() {
@@ -1484,7 +1650,7 @@
         '<div class="campo-row">' +
           '<label class="campo"><span>Número de jornada</span><input class="input" type="number" min="1" max="' +
             MAX_JORNADAS + '" id="nt-manual-numero" value="1"></label>' +
-          '<label class="campo"><span>Fecha (DD/MM/YYYY)</span><input class="input" id="nt-manual-fecha" placeholder="DD/MM/YYYY"></label>' +
+          '<label class="campo"><span>Fecha de la jornada</span><input class="input" type="date" id="nt-manual-fecha"></label>' +
           '<label class="campo"><span>Grupo</span><select class="input" id="nt-manual-grupo">' +
             (grupos.length
               ? grupos.map(g => '<option value="' + esc(g.id) + '">Grupo ' + esc(GL.letraGrupo(g)) + '</option>').join('')
@@ -1817,9 +1983,11 @@
   }
 
   function enlazarFilasPartido(cont) {
+    enlazarPickersFila(cont);
     cont.querySelectorAll('[data-quitar-partido]').forEach(b => b.addEventListener('click', () => {
       const filas = cont.querySelectorAll('[data-fila-partido]');
       if (filas.length <= 1) { GL.notificar('Debe quedar al menos un partido.', 'advertencia'); return; }
+      cerrarPickers();
       b.closest('[data-fila-partido]').remove();
     }));
   }
@@ -1878,7 +2046,7 @@
     if (!Number.isInteger(n) || n < 1 || n > total) {
       GL.notificar('La jornada debe estar entre 1 y ' + total + '.', 'advertencia'); return;
     }
-    if (!fechaISO) { GL.notificar('Ingresá una fecha válida con formato DD/MM/YYYY.', 'advertencia'); return; }
+    if (!fechaISO) { GL.notificar('Elegí una fecha válida para la jornada.', 'advertencia'); return; }
     if (!grupo) { GL.notificar('Seleccioná un grupo.', 'advertencia'); return; }
 
     const pares = Array.from(cont.querySelectorAll('[data-fila-partido]')).map(fila => ({
@@ -1891,6 +2059,14 @@
     }
     if (pares.some(p => p.local_id === p.visitante_id)) {
       GL.notificar('Un jugador no puede enfrentarse a sí mismo.', 'advertencia'); return;
+    }
+    const todos = pares.flatMap(p => [p.local_id, p.visitante_id]);
+    if (new Set(todos).size !== todos.length) {
+      GL.notificar('Un jugador no puede aparecer dos veces en la misma jornada.', 'advertencia'); return;
+    }
+    const permitidos = new Set(GL.jugadores(grupo).map(j => j.id));
+    if (todos.some(id => !permitidos.has(id))) {
+      GL.notificar('Todos los jugadores deben pertenecer al grupo elegido.', 'advertencia'); return;
     }
 
     const btn = cont.querySelector('#nt-guardar-jornada');
@@ -2510,7 +2686,15 @@
         await auditar('jornada_abierta', 'jornada', null, {
           numero: n, grupo: grupoAud ? grupoAud.nombre : '?'
         });
-        GL.notificar('Jornada ' + n + ' abierta.', 'exito');
+        /* La apertura notifica a todos los jugadores del grupo, no al revés:
+           el avance no depende de que cada jugador abra el centro de avisos. */
+        const aviso = typeof GL.notificarAperturaJornada === 'function'
+          ? await GL.notificarAperturaJornada({
+              torneo_id: GL.torneo().id, grupo_id: Mod.grupoJornadas, numero: n
+            })
+          : { creadas: 0 };
+        GL.notificar('Jornada ' + n + ' abierta.' +
+          (aviso.creadas ? ' ' + aviso.creadas + ' notificación(es) enviada(s).' : ''), 'exito');
         await refrescar(root);
       } catch (e) {
         GL.notificar(GL.mensaje(e, 'guardar', 'la administración'), 'error');
@@ -2560,7 +2744,7 @@
         visitante: f.querySelector('[data-visita]').value
       }));
       renderFilasPartido(cont, selGrupoManual.value, actuales);
-      GL.notificar('Los desplegables ahora muestran solo los jugadores del grupo elegido.', 'info');
+      GL.notificar('El selector ahora muestra solo los jugadores del grupo elegido.', 'info');
     });
     const agregarPartido = cont.querySelector('#nt-agregar-partido');
     if (agregarPartido) agregarPartido.addEventListener('click', () => {
