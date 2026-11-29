@@ -78,7 +78,7 @@
                 '<h1 class="r7-titulo">Carga de resultados</h1>' +
                 '<p class="r7-bajada">' +
                   (jn ? 'Jornada ' + jn + (Mod.grupo ? ' · Grupo ' + esc(etiquetaGrupo(Mod.grupo)) : '') +
-                        ' · Validá el marcador antes de guardar. El cálculo de tabla es automático.'
+                        ' · Valida el marcador antes de guardar. El cálculo de tabla es automático.'
                       : 'No hay jornada abierta' + (Mod.grupo ? ' en este grupo' : '') +
                         '. Podés consultar y corregir el historial; abrí una jornada para cargar resultados nuevos.') +
                 '</p>' +
@@ -121,7 +121,7 @@
               (Mod.vista === 'carga'
                 ? '<section class="r7-panel r7-lista-panel" aria-labelledby="r7-lista-titulo">' +
                     '<div class="r7-panel-cab"><div><h2 id="r7-lista-titulo">' + icono('list-checks', 18) + 'Partidos pendientes</h2>' +
-                      '<p>Seleccioná un encuentro para cargar su resultado.</p></div>' +
+                      '<p>Selecciona un encuentro para cargar su resultado.</p></div>' +
                       '<span id="r7-contador" aria-live="polite">' + pendientes.length + (pendientes.length === 1 ? ' partido' : ' partidos') + '</span></div>' +
                     '<div class="r7-filtros">' +
                       '<label class="r7-campo"><span>Jornada abierta</span>' +

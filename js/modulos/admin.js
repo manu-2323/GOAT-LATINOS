@@ -1266,7 +1266,7 @@
         '<label class="campo"><span>Total de jornadas (1..' + MAX_JORNADAS + ')</span>' +
           '<input class="input" type="number" min="1" max="' + MAX_JORNADAS + '" id="cfg-jornadas" value="' +
           (Number(t.total_jornadas) || CONFIG.JORNADAS_FASE_REGULAR) + '"></label>' +
-        '<p class="nota-pie">El generador aleatorio solo trabaja con 22 jornadas. Para otro valor, cargá las jornadas de forma manual en el paso 3.</p>' +
+        '<p class="nota-pie">El generador aleatorio solo trabaja con 22 jornadas. Para otro valor, usa la carga manual en la tarjeta Jornadas.</p>' +
         '<label class="campo"><span>Estado</span><select class="input" id="cfg-estado">' +
           '<option value="activo"' + (t.estado === 'activo' ? ' selected' : '') + '>Activo</option>' +
           '<option value="finalizado"' + (t.estado === 'finalizado' ? ' selected' : '') + '>Finalizado</option>' +

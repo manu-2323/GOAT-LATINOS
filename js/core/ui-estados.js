@@ -59,6 +59,18 @@
       .replace(/necesitás/gi, 'necesitas')
       .replace(/intentá/gi, 'intenta')
       .replace(/podés/gi, 'puedes')
+      .replace(/Revisá/gi, 'Revisa')
+      .replace(/Seleccioná/gi, 'Selecciona')
+      .replace(/Validá/gi, 'Valida')
+      .replace(/Introducí/gi, 'Introduce')
+      .replace(/Corregí/gi, 'Corrige')
+      .replace(/Consultá/gi, 'Consulta')
+      .replace(/Adjuntá/gi, 'Adjunta')
+      .replace(/Cargá/gi, 'Carga')
+      .replace(/Editá/gi, 'Edita')
+      .replace(/Confirmá/gi, 'Confirma')
+      .replace(/Escribí/gi, 'Escribe')
+      .replace(/Probá/gi, 'Prueba')
       .replace(/estás/gi, 'estás');
   }
 
