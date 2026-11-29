@@ -15,7 +15,7 @@
     calendario: 'Generando calendario…',
     png: 'Generando PNG…',
     imagen: 'Preparando imagen…',
-    analizar: 'Leyendo la captura…',
+    analizar: 'Analizando captura...',
     exportar: 'Preparando archivo…',
     subir: 'Subiendo archivo…',
     recalcular: 'Actualizando la tabla…',
@@ -100,11 +100,23 @@
         GL.notificar(mensaje(e, accion), 'error');
       })
       .finally(() => {
+        /* El estado puede haber reemplazado el innerHTML del panel: no
+           restauramos un botón que ya no pertenece al documento. */
+        if (!boton.isConnected) return;
         boton.classList.remove('cargando');
         boton.removeAttribute('aria-busy');
         boton.disabled = eraDeshabilitado;
         boton.innerHTML = originalHTML;
       });
+  }
+
+  /* Libera el bloqueo de puntero que estado('cargando') deja en el contenedor.
+     Debe llamarse siempre que el contenido se repinta tras una operación. */
+  function finEstado(contenedor) {
+    if (!contenedor) return;
+    contenedor.removeAttribute('aria-busy');
+    const cargando = contenedor.querySelector('.panel-estado.is-cargando');
+    if (cargando) cargando.classList.remove('is-cargando');
   }
 
   /* Cuatro estados: cargando | listo | vacio | error. */
@@ -160,7 +172,8 @@
     mensajeCarga,
     conAccion,
     estado,
+    finEstado,
     estados: { CARGANDO: 'cargando', LISTO: 'listo', VACIO: 'vacio', ERROR: 'error' }
   });
-  window.GLEstados = { textoAmigable, mensaje, mensajeCarga, conAccion, estado };
+  window.GLEstados = { textoAmigable, mensaje, mensajeCarga, conAccion, estado, finEstado };
 })();

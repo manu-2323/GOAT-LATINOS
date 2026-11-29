@@ -22,7 +22,7 @@ describe('Mensajes legibles y cuatro estados', () => {
 
   it('ofrece mensajes de carga concretos por acción', () => {
     expect(window.GL.mensajeCarga('png')).toBe('Generando PNG…');
-    expect(window.GL.mensajeCarga('analizar')).toBe('Leyendo la captura…');
+    expect(window.GL.mensajeCarga('analizar')).toBe('Analizando captura...');
   });
 
   it('renderiza los cuatro estados sin pantallas en blanco', () => {
@@ -33,5 +33,8 @@ describe('Mensajes legibles y cuatro estados', () => {
       expect(contenedor.innerHTML.length).toBeGreaterThan(20);
       expect(contenedor.getAttribute('aria-busy')).toBe(modo === 'cargando' ? 'true' : 'false');
     });
+    window.GL.finEstado(contenedor);
+    expect(contenedor.hasAttribute('aria-busy')).toBe(false);
+    expect(contenedor.querySelector('.panel-estado.is-cargando')).toBeNull();
   });
 });

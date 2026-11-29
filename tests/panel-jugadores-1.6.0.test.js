@@ -26,7 +26,7 @@ describe('1.6.0 — versión y navegación', () => {
     ['config', 'gl', 'supabase', 'menu', 'auth', 'app'].forEach(nombre =>
       expect(index).toContain('js/' + (nombre === 'config' || nombre === 'gl' || nombre === 'supabase' ? 'core/' :
         nombre === 'menu' || nombre === 'auth' ? 'ui/' : '') + nombre + '.js?v=1.6.0'));
-    expect(index).toContain('css/estilos.css?v=3.24.0');
+    expect(index).toContain('css/estilos.css?v=3.25.0');
   });
 
   it('registra el panel dedicado en el menú de dirección', () => {

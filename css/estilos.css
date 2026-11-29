@@ -4176,3 +4176,37 @@ input[type="checkbox"]:not(.toggle input),input[type="radio"]:not(.toggle input)
   .partidos-export-acciones>span{width:100%}
   .partidos-export-acciones .btn{flex:1 1 auto}
 }
+
+/* =====================================================================
+   Leyenda de la tabla — reglas globales (no sólo móvil).
+   Las muestras repiten los colores de las filas: verde clasifica,
+   ámbar zona media y rojo descenso.
+   ===================================================================== */
+.tabla-leyenda{
+  display:flex;flex-wrap:wrap;align-items:flex-start;gap:10px 20px;
+  margin-top:6px;padding:10px 6px 2px;
+  border-top:1px solid var(--gl-border,rgba(255,255,255,.1));
+  font-size:12px;color:var(--text-secondary)
+}
+.leyenda-grupo{display:flex;flex-direction:column;gap:6px;min-width:0}
+.leyenda-titulo{
+  font-size:10px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+  color:var(--gl-text-tertiary,var(--text-secondary))
+}
+.leyenda-items{display:flex;flex-wrap:wrap;gap:6px 14px}
+.leyenda-item{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.leyenda-muestra{
+  display:inline-block;width:14px;height:10px;border-radius:3px;flex:none;
+  box-shadow:0 0 0 1px rgba(255,255,255,.09)
+}
+.leyenda-muestra.clasifica{background:var(--gl-success)}
+.leyenda-muestra.media{
+  background:rgba(245,179,1,.18);border:1px solid rgba(245,179,1,.4)
+}
+.leyenda-muestra.descenso{background:var(--gl-brand)}
+.leyenda-item .badge-yo{font-size:11px;line-height:1;padding:2px 5px}
+@media(max-width:479px){
+  .tabla-leyenda{gap:10px;padding:8px 2px 0}
+  .leyenda-items{gap:6px 10px}
+  .leyenda-item{font-size:11px}
+}

@@ -179,18 +179,30 @@
         '</tr>';
     });
 
-    // Leyenda de zonas
+    // Leyenda de zonas: jerarquía clara y muestras que coinciden con las filas.
     const leyenda =
-      '<div class="tabla-leyenda">' +
-        '<span class="leyenda-item"><span class="zona-indicador zona-clasifica"></span> Clasifica</span>' +
-        '<span class="leyenda-item"><span class="zona-indicador zona-media"></span> Zona media</span>' +
-        '<span class="leyenda-item"><span class="zona-indicador zona-descenso"></span> Descenso</span>' +
-        (yo ? '<span class="leyenda-item"><span class="badge gold badge-yo">TÚ</span> Tu posición</span>' : '') +
+      '<div class="tabla-leyenda" aria-label="Leyenda de colores de la tabla">' +
+        '<div class="leyenda-grupo">' +
+          '<span class="leyenda-titulo">Zonas</span>' +
+          '<div class="leyenda-items">' +
+            '<span class="leyenda-item"><span class="leyenda-muestra clasifica" aria-hidden="true"></span> Clasifica</span>' +
+            '<span class="leyenda-item"><span class="leyenda-muestra media" aria-hidden="true"></span> Zona media</span>' +
+            '<span class="leyenda-item"><span class="leyenda-muestra descenso" aria-hidden="true"></span> Descenso</span>' +
+          '</div>' +
+        '</div>' +
+        (yo
+          ? '<div class="leyenda-grupo">' +
+              '<span class="leyenda-titulo">Tu fila</span>' +
+              '<div class="leyenda-items">' +
+                '<span class="leyenda-item"><span class="badge gold badge-yo">TÚ</span> Tu posición</span>' +
+              '</div>' +
+            '</div>'
+          : '') +
       '</div>';
 
     return '<div id="tabla-export" style="padding:6px;background:var(--bg-primary);border-radius:var(--radius)">' +
       '<div class="tabla-wrap tabla-wrap-scroll" tabindex="0" role="region" aria-label="Tabla de posiciones con desplazamiento horizontal">' +
-        '<div class="tabla-scroll-hint" aria-hidden="true">' + icono('arrow-right', 14) + ' Deslizá para ver más</div>' +
+        '<div class="tabla-scroll-hint" aria-hidden="true">' + icono('arrow-right', 14) + ' Desliza para ver más</div>' +
         '<table class="tabla tabla-posiciones"><thead><tr>' +
           '<th class="col-zona" aria-label="Zona"></th>' +
           '<th class="col-pos">#</th>' +

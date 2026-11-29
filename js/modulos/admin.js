@@ -1185,7 +1185,11 @@
         '</div></div>';
     }).join('');
     return '<div class="seccion-head"><div class="seccion-titulo"><h2>Gestión de jornadas</h2>' +
-      '<p>Abrí, cerrá y resolvé los partidos pendientes al cierre</p></div></div>' +
+      '<p>Consulta, edita y abre o cierra cada jornada</p></div></div>' +
+      '<div class="card"><div class="card-titulo">' + icono('calendar-days', 18) + 'Generación y carga</div>' +
+        '<p class="muted" style="font-size:12px">El cuadro aleatorio y la carga manual se configuran en un único lugar: la tarjeta Jornadas de Configuración.</p>' +
+        '<button type="button" class="btn sec" data-tab-ir="config">' + icono('settings-2', 16) + 'Configurar generación y carga</button>' +
+      '</div>' +
       '<div class="tabs">' + grupos.map(g => '<button type="button" class="tab' +
         (g.id === Mod.grupoJornadas ? ' activo' : '') + '" data-grupo-j="' + g.id + '">Grupo ' + GL.letraGrupo(g) + '</button>').join('') + '</div>' +
       '<div class="card"><div class="timeline">' + items + '</div></div>';
@@ -1255,7 +1259,7 @@
   /* ---------------- E. Configuración ---------------- */
   function htmlConfig() {
     const t = GL.torneo() || {};
-    return htmlAccionesTorneo() +
+    return htmlAccionesTorneo() + htmlResumenJornadas() +
       '<div class="card mt"><div class="card-titulo">' + icono('settings-2', 20) + 'Datos generales del torneo</div>' +
         '<label class="campo"><span>Nombre</span><input class="input" id="cfg-nombre" value="' + esc(t.nombre || '') + '"></label>' +
         '<label class="campo"><span>Temporada</span><input class="input" id="cfg-temporada" value="' + esc(t.temporada || '') + '"></label>' +
@@ -1325,11 +1329,13 @@
 
   function opcionesJugadoresGrupo(grupoId, seleccionado) {
     const lista = GL.jugadores(grupoId);
-    return '<option value="">Seleccioná un jugador</option>' +
+    return '<option value="">Selecciona un jugador</option>' +
       lista.map(j => {
-        const etiqueta = String(j.nombre_usuario || '').toUpperCase() + ' · ' + telefonoLegible(j);
-        return '<option value="' + esc(j.id) + '"' + (seleccionado === j.id ? ' selected' : '') + '>' +
-          esc(etiqueta) + '</option>';
+        const g = GL.grupoDeJugador(j.id);
+        const etiqueta = (g ? 'Grupo ' + GL.letraGrupo(g) + ' · ' : '') +
+          String(j.nombre_usuario || '').toUpperCase() + ' · ' + telefonoLegible(j);
+        return '<option value="' + esc(j.id) + '"' + (seleccionado === j.id ? ' selected' : '') +
+          ' title="' + esc(etiqueta) + '">' + esc(etiqueta) + '</option>';
       }).join('');
   }
 
@@ -1371,8 +1377,6 @@
     const total = Number(t.total_jornadas) || CONFIG.JORNADAS_FASE_REGULAR;
     const grupos = GL.grupos();
     const jugadores = GL.jugadores();
-    const grupoInicial = grupos.length ? grupos[0].id : '';
-    const modoManual = total !== 22;
 
     const pasoDatos =
       '<p class="muted" style="font-size:12px">Definí la identidad de la temporada y cuántas jornadas tendrá. Se aceptan de 1 a ' +
@@ -1416,6 +1420,43 @@
         icono('user-plus', 16) + 'Ir al registro de jugadores</button>' +
       '<div class="mt" id="nt-lista-jugadores">' + filasJugadores + '</div>';
 
+    return '<div class="seccion-head mt"><div class="seccion-titulo"><h2>Nueva Temporada</h2>' +
+        '<p>Prepará la temporada en dos pasos: datos y jugadores. Las jornadas se configuran arriba, en la tarjeta Jornadas.</p>' +
+      '</div></div>' +
+      pasoHTML(1, 'Datos', 'settings-2', pasoDatos) +
+      pasoHTML(2, 'Jugadores', 'users', pasoJugadores);
+  }
+
+  /* Resumen de alto nivel dentro de Configuración. Es la única puerta de
+     entrada a la generación y carga manual; la pestaña Jornadas solo gestiona
+     consulta, edición, estados y apertura/cierre. */
+  function htmlResumenJornadas() {
+    const total = (GL.torneo() && Number(GL.torneo().total_jornadas)) || CONFIG.JORNADAS_FASE_REGULAR;
+    const guardadas = (GL.ctx.jornadas || []).filter(j => !j.virtual).length;
+    const actual = typeof GL.jornadaAbiertaNumero === 'function' ? GL.jornadaAbiertaNumero() : GL.jornadaActual().numero;
+    return '<div class="card mt" id="config-jornadas"><div class="card-titulo">' +
+      icono('calendar-days', 20) + 'Jornadas' +
+      '</div>' +
+      '<p class="muted" style="font-size:12px">Genera el cuadro, carga partidos de forma manual y revisa el estado de cada jornada desde un solo lugar.</p>' +
+      '<div class="grid dos">' +
+        '<div><strong>' + guardadas + ' de ' + total + '</strong> jornadas programadas<br>' +
+          '<span class="muted" style="font-size:12px">Jornada actual: ' + esc(actual || '—') + '</span></div>' +
+        '<div class="seccion-acciones" style="flex-wrap:wrap;gap:8px">' +
+          '<button type="button" class="btn sec" data-tab-ir="jornadas">' + icono('flag', 16) + 'Gestionar jornadas</button>' +
+          '<button type="button" class="btn" data-ir-jornadas-setup>' + icono('settings-2', 16) + 'Generar o cargar jornadas</button>' +
+        '</div>' +
+      '</div>' +
+      htmlJornadasSetup() +
+      '</div>';
+  }
+
+  function htmlJornadasSetup() {
+    const t = GL.torneo() || {};
+    const total = Number(t.total_jornadas) || CONFIG.JORNADAS_FASE_REGULAR;
+    const grupos = GL.grupos();
+    const grupoInicial = grupos.length ? grupos[0].id : '';
+    const modoManual = total !== 22;
+
     const avisoRandom = total !== 22
       ? '<div style="background:rgba(245,197,24,.1);border:1px solid var(--accent-gold);border-radius:8px;' +
           'padding:10px 14px;margin-bottom:10px;font-size:13px">' +
@@ -1424,8 +1465,9 @@
         '</div>'
       : '<p class="muted" style="font-size:12px">Genera las 22 jornadas con el calendario aleatorio del servidor.</p>';
 
-    const pasoJornadas =
-      '<p class="muted" style="font-size:12px">Elegí un modo. El modo manual respeta el número de jornadas configurado en el paso 1.</p>' +
+    return '<div class="mt" id="jornadas-setup">' +
+      '<div class="card-titulo">' + icono('calendar-plus', 18) + 'Generación y carga manual</div>' +
+      '<p class="muted" style="font-size:12px">El modo manual respeta el número de jornadas guardado en Datos generales.</p>' +
       '<div style="display:flex;flex-wrap:wrap;gap:18px;margin:8px 0 14px">' +
         '<label style="display:flex;gap:8px;align-items:center;cursor:pointer">' +
           '<input type="radio" name="nt-modo" id="nt-modo-aleatorio" value="aleatorio"' + (modoManual ? '' : ' checked') + '>' +
@@ -1455,14 +1497,8 @@
           '<button type="button" class="btn" id="nt-guardar-jornada">' + icono('save', 16) + 'Guardar jornada</button>' +
         '</div>' +
       '</div>' +
-      '<div class="mt"><strong>Jornadas guardadas</strong>' + jornadasGuardadasHTML() + '</div>';
-
-    return '<div class="seccion-head mt"><div class="seccion-titulo"><h2>Nueva Temporada</h2>' +
-        '<p>Prepará la temporada en tres pasos: datos, jugadores y jornadas.</p>' +
-      '</div></div>' +
-      pasoHTML(1, 'Datos', 'settings-2', pasoDatos) +
-      pasoHTML(2, 'Jugadores', 'users', pasoJugadores) +
-      pasoHTML(3, 'Jornadas', 'calendar-days', pasoJornadas);
+      '<div class="mt"><strong>Jornadas guardadas</strong>' + jornadasGuardadasHTML() + '</div>' +
+      '</div>';
   }
 
   async function mensajeInvoke(error) {
@@ -2320,6 +2356,12 @@
     // Botones de acceso rápido desde el resumen
     cont.querySelectorAll('[data-tab-ir]').forEach(b => {
       b.addEventListener('click', () => irATab(b.dataset.tabIr, root));
+    });
+    cont.querySelectorAll('[data-ir-jornadas-setup]').forEach(b => {
+      b.addEventListener('click', () => {
+        const zona = cont.querySelector('#jornadas-setup');
+        if (zona && zona.scrollIntoView) zona.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
     });
     cont.querySelectorAll('[data-ir-panel]').forEach(b => {
       b.addEventListener('click', () => { location.hash = b.dataset.irPanel; });

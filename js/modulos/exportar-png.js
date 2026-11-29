@@ -270,34 +270,50 @@
     .exp-zona-descenso{background:#ff4757}
   </style>`;
 
-  /* CSS específico para el PNG de «Partidos de hoy» (1.6). */
+  /* CSS específico para el PNG de «Partidos de hoy» (1.6).
+     Cada tarjeta se lee en una sola línea: LOCAL — MARCADOR — VISITANTE. */
   const CSS_PARTIDOS = `
   <style>
     .exp-partidos-wrap{width:100%;background:#0a0e1a;color:#fff}
-    .exp-partidos-lista{padding:16px 20px 10px;display:grid;gap:10px}
+    .exp-partidos-lista{padding:14px 20px 10px;display:grid;gap:9px}
     .exp-partido-card{
       background:linear-gradient(135deg,#121b2e 0%,#0d1424 100%);
       border:1px solid #1f2b44;border-left:3px solid #f5c518;border-radius:10px;
-      padding:12px 14px
+      padding:9px 12px 8px
     }
-    .exp-partido-fila{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:38px}
-    .exp-partido-fila.visitante{flex-direction:row-reverse}
-    .exp-partido-equipo{display:flex;align-items:center;gap:9px;min-width:0;font-size:15px;font-weight:700}
-    .exp-partido-equipo.visitante{text-align:right}
-    .exp-partido-equipo span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .exp-partido-equipo img{width:18px;height:auto;border-radius:2px;flex:none}
-    .exp-partido-scio{font-size:11px;color:#64748b;letter-spacing:.6px}
+    .exp-partido-eje{
+      display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+      align-items:center;gap:10px;min-height:42px
+    }
+    .exp-partido-equipo{
+      display:flex;align-items:center;gap:7px;min-width:0;
+      font-size:14px;font-weight:700;line-height:1.15
+    }
+    .exp-partido-equipo.local{justify-content:flex-end;text-align:right}
+    .exp-partido-equipo.visitante{justify-content:flex-start;text-align:left}
+    .exp-partido-nombre{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .exp-partido-equipo img{width:16px;height:auto;border-radius:2px;flex:none}
+    .exp-partido-scio{font-size:11px;color:#64748b;letter-spacing:.6px;flex:none}
     .exp-partido-marcador{
-      min-width:74px;text-align:center;font-size:22px;font-weight:700;color:#f5c518;
-      background:rgba(245,197,24,.09);border:1px solid rgba(245,197,24,.25);
-      border-radius:8px;padding:4px 8px
+      min-width:70px;max-width:88px;text-align:center;font-size:21px;font-weight:700;
+      color:#f5c518;background:rgba(245,197,24,.09);
+      border:1px solid rgba(245,197,24,.25);border-radius:8px;padding:5px 8px;
+      font-variant-numeric:tabular-nums;white-space:nowrap
     }
-    .exp-partido-marcador.jugado{color:#00d4aa;border-color:rgba(0,212,170,.3);background:rgba(0,212,170,.08)}
+    .exp-partido-marcador.jugado,.exp-partido-marcador.resuelto{color:#00d4aa;border-color:rgba(0,212,170,.3);background:rgba(0,212,170,.08)}
+    .exp-partido-marcador.pendiente{color:#94a3b8;border-color:rgba(148,163,184,.25);background:rgba(148,163,184,.08)}
     .exp-partido-estado{
-      display:flex;justify-content:center;gap:6px;margin-top:8px;padding-top:7px;
-      border-top:1px solid #1f2b44;font-size:10px;font-weight:700;letter-spacing:.6px;
-      text-transform:uppercase;color:#9ca3af
+      display:flex;justify-content:center;align-items:center;gap:6px;
+      margin-top:6px;padding-top:5px;border-top:1px solid #1f2b44;
+      font-size:10px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;
+      color:#9ca3af
     }
+    .exp-partido-estado i{
+      display:inline-block;width:5px;height:5px;border-radius:50%;
+      background:#64748b;flex:none
+    }
+    .exp-partido-estado.jugado i,.exp-partido-estado.resuelto i{background:#00d4aa}
+    .exp-partido-estado.pendiente i{background:#f5b301}
     .exp-partido-nota{padding:4px 20px 14px;font-size:10px;color:#6b7280;text-align:center}
   </style>`;
 
@@ -518,19 +534,25 @@
           ? '<img src="' + esc(url) + '" alt="' + esc(j.pais || '') + '" crossorigin="anonymous">'
           : '<span class="exp-partido-scio">' + esc(j.pais || '—') + '</span>';
       };
-      const lado = (j, esLocal) =>
-        '<div class="exp-partido-equipo' + (esLocal ? '' : ' visitante') + '">' +
+      const lado = (j, id, esLocal) => {
+        const nombre = esc(GL.nombreJugador(id));
+        return '<div class="exp-partido-equipo ' + (esLocal ? 'local' : 'visitante') + '" title="' + nombre + '">' +
           (esLocal ? bandera(j) : '') +
-          '<span>' + esc(GL.nombreJugador(esLocal ? p.local_id : p.visitante_id)) + '</span>' +
+          '<span class="exp-partido-nombre">' + nombre + '</span>' +
           (esLocal ? '' : bandera(j)) +
         '</div>';
+      };
+      const clase = r.pendiente ? 'pendiente' : 'resuelto';
       return '<div class="exp-partido-card">' +
-        '<div class="exp-partido-fila">' + lado(local, true) +
-          '<div class="exp-partido-marcador' + (r.pendiente ? '' : ' jugado') + '">' +
-            esc(r.texto) + '</div>' +
+        '<div class="exp-partido-eje">' +
+          lado(local, p.local_id, true) +
+          '<div class="exp-partido-marcador ' + clase + '">' + esc(r.texto) + '</div>' +
+          lado(visita, p.visitante_id, false) +
         '</div>' +
-        '<div class="exp-partido-fila visitante">' + lado(visita, false) + '</div>' +
-        '<div class="exp-partido-estado">' + esc(r.estado && r.estado.label ? r.estado.label : '') + '</div>' +
+        '<div class="exp-partido-estado ' + clase + '">' +
+          '<i aria-hidden="true"></i>' +
+          '<span>' + esc(r.estado && r.estado.label ? r.estado.label : '') + '</span>' +
+        '</div>' +
       '</div>';
     }).join('');
 

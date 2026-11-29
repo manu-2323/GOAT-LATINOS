@@ -108,15 +108,22 @@ const Auth = {
 
   limpiarCallbackUrl() {
     try {
+      if (typeof location === 'undefined') return;
+      /* Sólo se descartan fragmentos sensibles de Auth. Borrar el hash
+         completo hacía que una recarga en #tabla o #estadisticas cayera
+         siempre en Inicio. */
+      const hash = String(location.hash || '');
+      const esAuth = /^#(?:access_token|refresh_token|error|error_code|error_description|expires_in|type=recovery)(?:[=&]|$)/i.test(hash);
+      const hashSeguro = esAuth ? '' : hash;
       if (typeof history !== 'undefined' && history.replaceState) {
         /* El enlace de recuperación lleva un marcador en la query para poder
            distinguirlo incluso cuando Supabase solo devuelve un error. Se
            quita acá para que la próxima carga sea una visita normal. */
         const url = new URL(location.href);
         url.searchParams.delete('recuperacion');
-        history.replaceState(history.state, '', url.pathname + url.search);
-      } else if (typeof location !== 'undefined') {
-        location.hash = '';
+        history.replaceState(history.state, '', url.pathname + url.search + hashSeguro);
+      } else if (hash !== hashSeguro) {
+        location.hash = hashSeguro;
       }
     } catch (e) { /* jsdom o navegador sin History API */ }
   },
@@ -410,12 +417,19 @@ const Auth = {
     }
     Auth._cliente().auth.onAuthStateChange(async (evento, session) => {
       Auth.usuario = session ? session.user : null;
-      Auth.jugador = null;
+      /* La identidad sólo cambia en SIGNED_IN/SIGNED_OUT. TOKEN_REFRESHED y
+         USER_UPDATED mantienen la misma cuenta: borrar Auth.jugador acá dejaba
+         un intervalo en el que GL.esAdmin() devolvía false aunque el panel de
+         administración seguía abierto. Ese era el origen del falso error de
+         permisos al confirmar una corrección. */
+      const conservarPerfil = !!Auth.usuario && Auth.jugador &&
+        Auth.jugador.user_id === Auth.usuario.id &&
+        (evento === 'TOKEN_REFRESHED' || evento === 'USER_UPDATED');
+      if (!conservarPerfil) Auth.jugador = null;
       if (!Auth.usuario) Auth.perfilPendienteTelefono = null;
       /* supabase-js espera a este callback antes de resolver updateUser().
-         Si USER_UPDATED vuelve a cargar el perfil, un perfil lento bloquea el
-         guardado de la clave aunque el servidor ya respondió. El perfil ya se
-         cargó al iniciar sesión; acá solo se actualiza el chrome. */
+         USER_UPDATED no recarga el perfil para no bloquear el guardado de la
+         clave; el perfil ya estaba cargado y se conserva. */
       if (Auth.usuario && evento !== 'USER_UPDATED') {
         try { await Auth.cargarPerfil(true); }
         catch (e) {

@@ -250,7 +250,7 @@ describe('FASE 3.23 — cache-busting de los archivos modificados', () => {
     const version = /VERSION: '([^']+)'/.exec(codigoConfig)[1];
     expect(version).toBe('1.6.0');
     expect(codigoIndex).toContain('css/tokens-3.1.css?v=3.23.0');
-    expect(codigoIndex).toContain('css/estilos.css?v=3.24.0');
+    expect(codigoIndex).toContain('css/estilos.css?v=3.25.0');
     expect(codigoIndex).toContain('js/core/config.js?v=' + version);
     expect(codigoIndex).toContain('js/core/gl.js?v=' + version);
     expect(codigoIndex).toContain('js/ui/menu.js?v=' + version);

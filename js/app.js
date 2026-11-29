@@ -5,6 +5,8 @@ let _tokenVista = 0;
 let _rutaActual = 'tabla';
 let _moduloActual = null;
 let _firmaAuth = null;
+let _rutaInicial = null;
+let _arranqueCompleto = false;
 
 /* FASE 3.12 (ampliación): la entrada de la app es el panel principal cuando
    hay sesión; la Tabla sigue siendo la puerta pública para invitados. */
@@ -12,9 +14,43 @@ function rutaPorDefecto() {
   return (typeof Auth !== 'undefined' && Auth && Auth.usuario) ? 'inicio' : 'tabla';
 }
 
+function idDeHash() {
+  const id = String(location.hash || '').replace('#', '').split('/')[0];
+  return typeof itemNav === 'function' && itemNav(id) ? id : null;
+}
+
 function rutaActual() {
-  const id = location.hash.replace('#', '').split('/')[0];
-  return itemNav(id) ? id : rutaPorDefecto();
+  return idDeHash() || rutaPorDefecto();
+}
+
+/* Escribe la ruta sin disparar un segundo hashchange: la decisión se toma
+   una sola vez durante el arranque o el cambio de sesión. */
+function fijarHashRuta(id) {
+  const deseado = '#' + id;
+  if (location.hash === deseado) return;
+  try {
+    if (history.replaceState) {
+      history.replaceState(history.state, '', location.pathname + location.search + deseado);
+      return;
+    }
+  } catch (e) { /* entorno sin History API */ }
+  location.hash = id;
+}
+
+/* Una ruta guardada sólo se restaura si existe y es accesible para la
+   sesión real. No se deja que un enlace a Administración monte el módulo
+   con una cuenta de jugador. */
+function resolverRutaInicial(id) {
+  const item = id && typeof itemNav === 'function' ? itemNav(id) : null;
+  if (!item) return rutaPorDefecto();
+  const nivel = item.nivel || 'publico';
+  if (nivel === 'admin' && !(typeof GL !== 'undefined' && GL && GL.esAdmin())) {
+    return rutaPorDefecto();
+  }
+  if (nivel !== 'publico' && !(typeof Auth !== 'undefined' && Auth && Auth.usuario)) {
+    return 'tabla';
+  }
+  return item.id;
 }
 
 /* Firma mínima de la sesión. Un refresh de token NO cambia esta firma: la
@@ -63,8 +99,11 @@ function exigirLogin(destino) {
   PantallaAuth.mostrar(async () => {
     try { await Promise.all([GL.cargarPaises(true), GL.cargarContexto(true)]); } catch (e) { console.warn(e); }
     dibujarMenu(); pintarSesion(); pintarTemporada();
-    // Si no había una ruta explícita en la URL, entrar al panel principal.
-    await mostrar(destino || (location.hash ? rutaActual() : rutaPorDefecto()));
+    /* El destino pending se valida con la sesión ya iniciada; una cuenta de
+       jugador no puede reclamar una ruta de administrador. */
+    const final = resolverRutaInicial(destino || idDeHash());
+    fijarHashRuta(final);
+    await mostrar(final);
   });
 }
 
@@ -189,49 +228,72 @@ function conectarAccesibilidad() {
 }
 
 async function arrancar() {
+  _arranqueCompleto = false;
   PantallaAuth.obligatorio = true;
-  conectarOffline();
-  conectarMenu();
-  conectarAccesibilidad();
-  conectarReintento();
-  iniciarIconos();
-  dibujarMenu();
-  pintarSesion();
+  /* Se captura ANTES de Auth.iniciar(): supabase-js puede consumir el
+     fragmento y limpiarCallbackUrl() también podía borrar el hash de ruta. */
+  _rutaInicial = idDeHash();
+  try {
+    conectarOffline();
+    conectarMenu();
+    conectarAccesibilidad();
+    conectarReintento();
+    iniciarIconos();
+    dibujarMenu();
+    pintarSesion();
 
-  /* Se lee ANTES de iniciar para que el aviso ya exista si el evento gl:auth
-     pinta el acceso; la URL se limpia recién después de procesar el fragmento. */
-  const avisoAuth = Auth.consumirCallback ? Auth.consumirCallback(undefined, false) : null;
-  const esRecuperacion = !!(avisoAuth && avisoAuth.recuperacion);
-  if (avisoAuth && avisoAuth.error && avisoAuth.mensaje) PantallaAuth.aviso = avisoAuth.mensaje;
-  /* El enlace de recuperación abre su propia pantalla aunque Supabase ya haya
-     iniciado la sesión temporal del callback. */
-  if (esRecuperacion) PantallaAuth.modo = 'recuperar';
-  try { await Auth.iniciar(); } catch (e) { console.warn(e); }
-  _firmaAuth = firmaSesion();
-  if (Auth.limpiarCallbackUrl) Auth.limpiarCallbackUrl();
-  if (avisoAuth && Auth.usuario && !esRecuperacion && avisoAuth.mensaje) {
-    GL.notificar(avisoAuth.mensaje, avisoAuth.error ? 'advertencia' : 'exito',
-      avisoAuth.error ? 'triangle-alert' : 'check-circle-2');
-  }
-  if (esRecuperacion || !Auth.usuario) {
-    exigirLogin(rutaActual());
-    return;
-  }
-  try { await Promise.all([GL.cargarPaises(true), GL.cargarContexto(true)]); } catch (e) { console.warn(e); }
-  dibujarMenu(); pintarSesion(); pintarTemporada();
-  await mostrar(rutaActual());
-  if (Auth.usuario && GL.esAdmin() && window.OnboardingAdmin) {
-    setTimeout(() => OnboardingAdmin.iniciar(false), 700);
+    /* Se lee ANTES de iniciar para que el aviso ya exista si el evento gl:auth
+       pinta el acceso; la URL se limpia recién después de procesar el fragmento. */
+    const avisoAuth = Auth.consumirCallback ? Auth.consumirCallback(undefined, false) : null;
+    const esRecuperacion = !!(avisoAuth && avisoAuth.recuperacion);
+    if (avisoAuth && avisoAuth.error && avisoAuth.mensaje) PantallaAuth.aviso = avisoAuth.mensaje;
+    /* El enlace de recuperación abre su propia pantalla aunque Supabase ya haya
+       iniciado la sesión temporal del callback. */
+    if (esRecuperacion) PantallaAuth.modo = 'recuperar';
+    try { await Auth.iniciar(); } catch (e) { console.warn(e); }
+    _firmaAuth = firmaSesion();
+    if (Auth.limpiarCallbackUrl) Auth.limpiarCallbackUrl();
+
+    /* Restauramos la ruta guardada recién aquí, con la sesión ya resuelta.
+       Nunca se sobrescribe con Inicio durante la carga. */
+    const destino = resolverRutaInicial(_rutaInicial);
+    fijarHashRuta(destino);
+    if (avisoAuth && Auth.usuario && !esRecuperacion && avisoAuth.mensaje) {
+      GL.notificar(avisoAuth.mensaje, avisoAuth.error ? 'advertencia' : 'exito',
+        avisoAuth.error ? 'triangle-alert' : 'check-circle-2');
+    }
+    if (esRecuperacion || !Auth.usuario) {
+      exigirLogin(destino);
+      return;
+    }
+    try { await Promise.all([GL.cargarPaises(true), GL.cargarContexto(true)]); } catch (e) { console.warn(e); }
+    dibujarMenu(); pintarSesion(); pintarTemporada();
+    await mostrar(destino);
+    if (Auth.usuario && GL.esAdmin() && window.OnboardingAdmin) {
+      setTimeout(() => OnboardingAdmin.iniciar(false), 700);
+    }
+  } catch (e) {
+    console.error('[app] arranque', e);
+  } finally {
+    _arranqueCompleto = true;
   }
 }
 
-window.addEventListener('hashchange', () => mostrar(rutaActual()));
+window.addEventListener('hashchange', () => {
+  const solicitada = idDeHash();
+  const destino = resolverRutaInicial(solicitada);
+  if (solicitada && destino !== solicitada) fijarHashRuta(destino);
+  return mostrar(destino);
+});
 window.addEventListener('gl:auth', async e => {
   const firma = firmaSesion();
   const cambioDeSesion = firma !== _firmaAuth;
   const evento = String((e && e.detail && e.detail.evento) || '');
   _firmaAuth = firma;
   sincronizarChrome();
+  /* onAuthStateChange también dispara durante arrancar(). Responder ahí
+     provocaría un render competing con la restauración de la ruta. */
+  if (!_arranqueCompleto) return;
   // Sin sesión no se consulta el contexto; un SIGNED_OUT del refresco no
   // debe disparar lecturas prematuras.
   try { if (Auth.usuario) await GL.cargarContexto(true); } catch (err) { console.warn(err); }
@@ -243,8 +305,8 @@ window.addEventListener('gl:auth', async e => {
      donde se escribe la contraseña nueva.*/
   if (Auth.usuario && PantallaAuth.overlay && PantallaAuth.modo !== 'recuperar') PantallaAuth.ocultar(false);
   if (Auth.usuario && !location.hash) {
-    _rutaActual = rutaPorDefecto();
-    location.hash = _rutaActual;
+    _rutaActual = resolverRutaInicial(null);
+    fijarHashRuta(_rutaActual);
   }
 
   /* Un TOKEN_REFRESHED con la misma identidad actualiza el contexto y el

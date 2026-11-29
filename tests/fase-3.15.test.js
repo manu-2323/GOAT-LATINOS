@@ -340,13 +340,13 @@ describe('FASE 3.15 — consulta, integración y presentación', () => {
 
   it('adjuntar la captura no repinta ni borra los datos ya escritos', () => {
     expect(codigoResultados).toContain('function mostrarArchivoManual(zona, file)');
-    expect(codigoResultados).toContain('mostrarArchivoManual(dropzoneManual, f)');
+    expect(codigoResultados).toContain('mostrarArchivoManual(dropzone, f)');
     expect(codigoResultados).not.toMatch(/Mod\.archivo = f;\s*actualizarPanel\(\);/);
   });
 
   it('no precarga 0-0 en partidos pendientes', () => {
     expect(codigoResultados).toContain("p.estado === 'pendiente' && Number(valor) === 0");
-    expect(codigoResultados).toContain("valorInput(p, 'goles_local', esCorreccion)");
+    expect(codigoResultados).toContain('return valorInput(p, clave, mostrarCero);');
   });
 
   it('renueva el cache-busting de los archivos modificados', () => {
@@ -354,7 +354,7 @@ describe('FASE 3.15 — consulta, integración y presentación', () => {
     const config = leer('js/core/config.js');
     expect(config).toMatch(/VERSION: '1\.(3|4|5|6)\.[0-9]+'/);
     expect(index.match(/\?v=1\.(3|4|5|6)\.[0-9]+/g)).toHaveLength(7);
-    expect(index.match(/\?v=3\.(15|16|17|19|20|23|24)\.0/g)).toHaveLength(2);
+    expect(index.match(/\?v=3\.(15|16|17|19|20|23|24|25)\.0/g)).toHaveLength(2);
     expect(index).not.toContain('?v=1.2.3');
     expect(index).not.toContain('?v=3.2.2');
   });

@@ -14,6 +14,12 @@
   const ESTADOS_CANONICOS = ['walkover_local', 'walkover_visitante', 'doble_ausencia'];
   const MAX_GOLES = 99;
   const DIAS_RECIENTES = 7;
+  const TIEMPO_ESPERA_IA_MS = 30000;
+  const CAMPOS_IA = [
+    'goles_local', 'goles_visitante', 'tiros_local', 'tiros_puerta_local',
+    'posesion_local', 'pase_local', 'tiros_visitante', 'tiros_puerta_visitante',
+    'posesion_visitante', 'pase_visitante'
+  ];
 
   const Mod = {
     titulo: 'Resultados',
@@ -24,6 +30,8 @@
     grupo: null,            // FASE 3.21: grupo seleccionado (null = todos)
     archivo: null,
     datosIA: null,
+    formaActual: null,      // valores escritos antes de analizar una captura
+    motivoCorreccion: '',   // se conserva aunque el panel se repinte con IA
     analizando: false,
     guardando: false,        // bloquea clics y solicitudes simultáneas
     partidos: [],            // una sola consulta por render, reutilizada por ambas vistas
@@ -174,12 +182,21 @@
         const pintarPanel = () => {
           const lista = Mod.vista === 'historial' ? historial : pendientes;
           const p = lista.find(x => x.id === Mod.partidoId) || null;
+          /* GL.estado(panel,'cargando') deja aria-busy en el contenedor. Repintar
+             el innerHTML no lo quitaba y el CSS bloqueaba todos los clics. */
+          if (typeof GL.finEstado === 'function') GL.finEstado(panel);
+          else panel.removeAttribute('aria-busy');
           panel.innerHTML = !p
             ? GL.vacio(Mod.vista === 'historial'
                 ? 'Todavía no hay resultados registrados. Cuando se cargue uno, aparecerá acá.'
                 : (!jn ? 'No hay jornada abierta. Abrí una desde Administración → Jornadas para cargar resultados.'
                        : 'No hay partidos pendientes en esta jornada.'), 'check-check', null)
-            : (Mod.vista === 'historial' || Mod.modo === 'manual' ? htmlManual(p, Mod.vista === 'historial') : htmlIA(p));
+            : (Mod.vista === 'historial'
+                ? htmlManual(p, true, {
+                    datos: Mod.datosIA && !esCerrada(p) ? Mod.datosIA : null,
+                    motivo: Mod.motivoCorreccion
+                  })
+                : (Mod.modo === 'manual' ? htmlManual(p, false) : htmlIA(p)));
           enlazarPanel(panel, p, pintarPanel);
           iniciarIconos();
         };
@@ -190,16 +207,19 @@
           if (Mod.guardando) return;
           Mod.vista = b.dataset.vista;
           Mod.partidoId = null; Mod.archivo = null; Mod.datosIA = null;
+          Mod.formaActual = null; Mod.motivoCorreccion = '';
           Mod.render(el);
         }));
         el.querySelectorAll('[data-modo]').forEach(b => b.addEventListener('click', () => {
           if (Mod.guardando) return;
-          Mod.modo = b.dataset.modo; Mod.datosIA = null; Mod.archivo = null; Mod.render(el);
+          Mod.modo = b.dataset.modo; Mod.datosIA = null; Mod.archivo = null;
+          Mod.formaActual = null; Mod.motivoCorreccion = ''; Mod.render(el);
         }));
         el.querySelectorAll('[data-partido],[data-resultado]').forEach(b => b.addEventListener('click', () => {
           if (Mod.guardando) return;
           Mod.partidoId = b.dataset.partido || b.dataset.resultado;
           Mod.archivo = null; Mod.datosIA = null;
+          Mod.formaActual = null; Mod.motivoCorreccion = '';
           el.querySelectorAll('[data-partido],[data-resultado]').forEach(x =>
             x.classList.toggle('activo', x === b));
           pintarPanel();
@@ -321,10 +341,11 @@
       '>Jornada ' + n + '</option>').join('');
   }
 
-  function opcionesGuardables(p) {
+  function opcionesGuardables(p, seleccionado) {
+    const elegido = seleccionado || (p && p.estado);
     return Object.entries(ESTADOS_PARTIDO)
       .filter(([k]) => ESTADOS_GUARDABLES.includes(k) || k === p.estado)
-      .map(([k, v]) => '<option value="' + k + '"' + (p.estado === k ? ' selected' : '') + '>' + v.label + '</option>').join('');
+      .map(([k, v]) => '<option value="' + k + '"' + (elegido === k ? ' selected' : '') + '>' + v.label + '</option>').join('');
   }
 
   function opcionesJornada(partidos) {
@@ -521,48 +542,81 @@
     return esc(valor);
   }
 
-  function htmlManual(p, esCorreccion) {
+  function htmlManual(p, esCorreccion, opciones) {
+    const o = opciones || {};
+    const datos = o.datos || null;
+    const forma = Mod.formaActual || {};
     const cerrada = esCerrada(p);
     const local = esc(GL.nombreJugador(p.local_id));
     const visita = esc(GL.nombreJugador(p.visitante_id));
     const anterior = GL.resultado(p);
-    const opciones = opcionesGuardables(p);
+    const valorDe = (id, clave, mostrarCero) => {
+      if (datos && datos[clave] !== undefined && datos[clave] !== null) return esc(datos[clave]);
+      if (forma[id] !== undefined && String(forma[id]).trim() !== '') return esc(forma[id]);
+      return valorInput(p, clave, mostrarCero);
+    };
+    const statsForma = {};
+    ['tiros_local', 'tiros_puerta_local', 'posesion_local', 'pase_local',
+      'tiros_visitante', 'tiros_puerta_visitante', 'posesion_visitante', 'pase_visitante'].forEach(clave => {
+      if (forma[clave] !== undefined) statsForma[clave] = forma[clave];
+    });
+    const opcionesEstado = opcionesGuardables(p, datos ? null : (forma.estado || null));
     return '<div class="r7-forma">' +
       '<div class="r7-forma-cab"><div><span class="r7-forma-eyebrow">' + icono(esCorreccion ? 'triangle-alert' : 'keyboard', 14) +
         (esCorreccion ? 'Corrección' : 'Modo manual') + '</span>' +
         '<h3>' + (esCorreccion ? 'Corregir resultado registrado' : 'Resultado del encuentro') + '</h3></div>' +
-        (cerrada ? GL.badge('Jornada cerrada', 'red', 'lock') : GL.badge(esCorreccion ? 'Corrección' : 'Editable', 'green', 'pencil')) + '</div>' +
+        (cerrada ? GL.badge('Jornada cerrada', 'red', 'lock')
+          : datos ? GL.badge('Datos detectados', 'gold', 'sparkles')
+            : GL.badge(esCorreccion ? 'Corrección' : 'Editable', 'green', 'pencil')) + '</div>' +
       (esCorreccion
         ? '<div class="r7-aviso r7-aviso-correccion">' + icono('triangle-alert', 14) + '<span>' +
             'Estás modificando <strong>' + local + ' vs ' + visita + '</strong> (J' + Number(p.jornada) + '). ' +
             'Valor registrado: <strong>' + esc(anterior.texto) + '</strong> · ' + esc(anterior.estado.label) + '. ' +
-            'La corrección queda sujeta al motivo que indiques.'
+            'Indica el motivo de la corrección.'
           + '</span></div>'
         : '<p class="r7-aviso">' + icono('info', 14) +
-          'Partido seleccionado: <strong>' + local + ' vs ' + visita + '</strong> (J' + Number(p.jornada) + '). Confirmá antes de guardar.</p>') +
+          'Partido seleccionado: <strong>' + local + ' vs ' + visita + '</strong> (J' + Number(p.jornada) + '). Confirma antes de guardar.</p>') +
+      (datos ? '<p class="r7-aviso">' + icono('sparkles', 14) +
+        'Datos detectados por el análisis. Revisa y corrige cualquier valor antes de confirmar.</p>' : '') +
       (cerrada ? '<p class="r7-aviso">' + icono('info', 14) + 'Esta jornada está cerrada; no se puede editar el resultado.</p>' : '') +
       '<div class="r7-marcador">' +
         '<div class="r7-equipo"><span class="r7-equipo-rol">Local</span>' +
           '<strong class="r7-equipo-nombre">' + local + '</strong>' +
           '<input class="input" type="number" min="0" max="' + MAX_GOLES + '" step="1" inputmode="numeric" id="g-local" value="' +
-            valorInput(p, 'goles_local', esCorreccion) + '"' + (cerrada ? ' disabled' : '') + ' aria-label="Goles del local"></div>' +
+            valorDe('g-local', 'goles_local', esCorreccion) + '"' + (cerrada ? ' disabled' : '') + ' aria-label="Goles del local"></div>' +
         '<span class="r7-vs" aria-hidden="true">VS</span>' +
         '<div class="r7-equipo"><span class="r7-equipo-rol">Visitante</span>' +
           '<strong class="r7-equipo-nombre">' + visita + '</strong>' +
           '<input class="input" type="number" min="0" max="' + MAX_GOLES + '" step="1" inputmode="numeric" id="g-visita" value="' +
-            valorInput(p, 'goles_visitante', esCorreccion) + '"' + (cerrada ? ' disabled' : '') + ' aria-label="Goles del visitante"></div>' +
+            valorDe('g-visita', 'goles_visitante', esCorreccion) + '"' + (cerrada ? ' disabled' : '') + ' aria-label="Goles del visitante"></div>' +
       '</div>' +
       '<label class="r7-campo"><span>Estado del partido</span>' +
-        '<select class="input" id="estado"' + (cerrada ? ' disabled' : '') + '>' + opciones + '</select></label>' +
+        '<select class="input" id="estado"' + (cerrada ? ' disabled' : '') + '>' + opcionesEstado + '</select></label>' +
       (esCorreccion
         ? '<label class="r7-campo"><span>Motivo de corrección (obligatorio)</span>' +
-            '<input class="input" type="text" id="motivo" maxlength="160" placeholder="Describe qué se corrigió" required>' +
+            '<input class="input" type="text" id="motivo" maxlength="160" placeholder="Describe qué se corrigió" required value="' +
+            esc(o.motivo || '') + '">' +
           '</label>'
         : '') +
-      '<p class="r7-pista">Estados disponibles para esta RPC: Jugado, Walkover local, Walkover vis. y Doble ausencia. ' +
+      '<p class="r7-pista">Estados disponibles: Jugado, Walkover local, Walkover vis. y Doble ausencia. ' +
         'Las resoluciones por expulsión se registran al cerrar la jornada.</p>' +
-      '<details class="r7-detalles"><summary>' + icono('chart-no-axes-column', 14) + ' Estadísticas avanzadas (opcional)</summary>' +
-        '<div class="r7-stats-grid">' + camposStats(p, cerrada) + '</div></details>' +
+      '<details class="r7-detalles"' + (datos ? ' open' : '') + '><summary>' + icono('chart-no-axes-column', 14) + ' Estadísticas avanzadas (opcional)</summary>' +
+        '<div class="r7-stats-grid">' + camposStats(p, cerrada, datos || statsForma) + '</div></details>' +
+      (!cerrada && esCorreccion ? (
+        '<div class="r7-captura r7-captura-ia">' +
+          '<div class="r7-captura-cab"><span>' + icono('scan-eye', 14) + ' Analizar captura con IA</span>' +
+            GL.badge('Opcional', 'neutral', 'sparkles') +
+          '</div>' +
+          '<div class="dropzone mini r7-dropzone" id="dropzone-correccion">' +
+            (Mod.archivo
+              ? icono('image-check', 20) + ' <span class="r7-dropzone-texto">' + esc(Mod.archivo.name) + '</span>'
+              : icono('image-plus', 20) + ' <span class="r7-dropzone-texto">Adjunta la captura para rellenar los datos automáticamente</span>') +
+          '</div>' +
+          '<input type="file" id="archivo-correccion" accept="image/jpeg,image/png" class="oculto">' +
+          '<button type="button" class="btn sec sm" id="analizar-ia-correccion"' + (Mod.archivo ? '' : ' disabled aria-disabled="true"') + '>' +
+            icono('scan-eye', 16) + 'Analizar captura con IA</button>' +
+        '</div>'
+      ) : '') +
       (!cerrada ? (
         '<div class="r7-captura">' +
           '<div class="r7-captura-cab"><span>' + icono('image', 14) + ' Captura del partido</span>' +
@@ -612,8 +666,8 @@
         '<span class="r7-forma-eyebrow">' + icono('scan-eye', 14) + 'Modo IA</span><h3>Analizando captura</h3></div>' +
         GL.badge('Procesando', 'neutral', 'loader-circle') + '</div>' +
         '<div class="r7-analizando"><span class="spinner"></span>' +
-        '<strong>Analizando captura con Gemini AI…</strong>' +
-        '<span>Extrayendo marcador y estadísticas visibles. Podés revisar los datos antes de guardar.</span></div></div>';
+        '<strong>Analizando captura...</strong>' +
+        '<span>Extrayendo marcador y estadísticas visibles. Podrás revisar los datos antes de guardar.</span></div></div>';
     }
     if (Mod.datosIA) {
       const d = Mod.datosIA;
@@ -645,10 +699,10 @@
     return '<div class="r7-forma"><div class="r7-forma-cab"><div>' +
       '<span class="r7-forma-eyebrow">' + icono('scan-eye', 14) + 'Modo IA</span><h3>Análisis de captura</h3></div>' +
       GL.badge('Asistido', 'neutral', 'image-plus') + '</div>' +
-      '<p class="r7-bajada r7-bajada-forma">Subí una captura de la pantalla de resultados de FC Mobile. El sistema extrae los datos y vos los confirmás.</p>' +
+      '<p class="r7-bajada r7-bajada-forma">Sube una captura de la pantalla de resultados de FC Mobile. El sistema extrae los datos y tú los confirmas.</p>' +
       '<div class="dropzone r7-dropzone r7-dropzone-grande" id="dropzone">' + icono('image-plus', 32) +
-        '<strong>Arrastrá la captura aquí</strong>' +
-        '<span>o hacé clic para elegir un archivo · JPG/PNG máx. 5 MB</span>' +
+        '<strong>Arrastra la captura aquí</strong>' +
+        '<span>o haz clic para elegir un archivo · JPG/PNG máx. 5 MB</span>' +
         (Mod.archivo ? '<img id="preview" alt="Vista previa de la captura" src="' + URL.createObjectURL(Mod.archivo) + '">' : '') +
       '</div>' +
       '<input type="file" id="archivo" accept="image/jpeg,image/png" class="oculto">' +
@@ -657,7 +711,7 @@
         '<button type="button" class="btn" id="analizar" ' + (Mod.archivo ? '' : 'disabled aria-disabled="true"') + '>' +
           icono('scan-eye', 18) + 'Analizar captura con IA</button>' +
       '</div>' +
-      (Mod.archivo ? '' : '<p class="r7-pista">Elegí una captura para activar el análisis automático.</p>') +
+      (Mod.archivo ? '' : '<p class="r7-pista">Elige una captura para activar el análisis automático.</p>') +
     '</div>';
   }
 
@@ -666,46 +720,96 @@
     return !!(j && j.estado === 'cerrada');
   }
 
-  /* Adjuntar la captura no debe repintar el formulario: se perdería el
-     marcador y las estadísticas que el administrador ya escribió. */
+  /* Adjuntar la captura manual no debe repintar el formulario: se perdería
+     el marcador y las estadísticas que el administrador ya escribió. */
   function mostrarArchivoManual(zona, file) {
     zona.innerHTML = icono('image-check', 20) + ' <span class="r7-dropzone-texto">' + esc(file.name) + '</span>';
     iniciarIconos();
   }
 
+  /* Guarda lo que el administrador escribió antes de reemplazar el panel con
+     el estado «Analizando captura...». Así la corrección conserva el motivo. */
+  function capturarForma(panel) {
+    const ids = ['g-local', 'g-visita', 'estado', 'motivo',
+      'tiros_local', 'tiros_puerta_local', 'posesion_local', 'pase_local',
+      'tiros_visitante', 'tiros_puerta_visitante', 'posesion_visitante', 'pase_visitante'];
+    const valores = {};
+    ids.forEach(id => {
+      const el = panel && panel.querySelector('#' + id);
+      if (el) valores[id] = el.value;
+    });
+    return valores;
+  }
+
+  function enlazarCapturaManual(panel, g) {
+    const dropzone = g('#dropzone-manual');
+    const archivo = g('#archivo-manual');
+    if (!dropzone || !archivo) return;
+    dropzone.addEventListener('click', () => archivo.click());
+    dropzone.addEventListener('dragover', e => {
+      e.preventDefault(); dropzone.style.borderColor = 'var(--gl-brand-ring)';
+    });
+    dropzone.addEventListener('dragleave', () => { dropzone.style.borderColor = ''; });
+    dropzone.addEventListener('drop', e => {
+      e.preventDefault(); dropzone.style.borderColor = '';
+      const f = e.dataTransfer.files[0];
+      if (f && ['image/jpeg', 'image/png'].includes(f.type) && f.size <= CONFIG.MAX_CAPTURA_BYTES) {
+        Mod.archivo = f;
+        mostrarArchivoManual(dropzone, f);
+      } else {
+        GL.notificar('Solo se aceptan imágenes JPG o PNG de hasta 5 MB.', 'advertencia');
+      }
+    });
+    archivo.addEventListener('change', () => {
+      const f = archivo.files[0];
+      if (!f) return;
+      if (!['image/jpeg', 'image/png'].includes(f.type) || f.size > CONFIG.MAX_CAPTURA_BYTES) {
+        GL.notificar('Usa una imagen JPG o PNG de hasta 5 MB.', 'advertencia');
+        archivo.value = '';
+        return;
+      }
+      Mod.archivo = f;
+      mostrarArchivoManual(dropzone, f);
+    });
+  }
+
+  function enlazarCapturaIA(panel, g, ids) {
+    const drop = g(ids.drop);
+    const input = g(ids.input);
+    if (!drop || !input) return;
+    const elegir = () => input.click();
+    drop.addEventListener('click', e => { if (e.target.id !== 'preview') elegir(); });
+    ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => {
+      e.preventDefault(); drop.classList.add('arrastrando');
+    }));
+    ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => {
+      e.preventDefault(); drop.classList.remove('arrastrando');
+    }));
+    drop.addEventListener('drop', e => {
+      e.preventDefault();
+      if (e.dataTransfer.files[0]) procesarArchivo(e.dataTransfer.files[0], panel);
+    });
+    input.addEventListener('change', () => {
+      if (input.files[0]) procesarArchivo(input.files[0], panel);
+    });
+    if (ids.boton) {
+      const boton = g(ids.boton);
+      if (boton) boton.addEventListener('click', elegir);
+    }
+    if (ids.elegir) {
+      const boton = g(ids.elegir);
+      if (boton) boton.addEventListener('click', elegir);
+    }
+  }
+
   function enlazarPanel(panel, p, actualizarPanel) {
     const g = s => panel.querySelector(s);
 
-    const dropzoneManual = g('#dropzone-manual');
-    const archivoManual  = g('#archivo-manual');
-    if (dropzoneManual && archivoManual) {
-      dropzoneManual.addEventListener('click', () => archivoManual.click());
-      dropzoneManual.addEventListener('dragover', e => {
-        e.preventDefault(); dropzoneManual.style.borderColor = 'var(--gl-brand-ring)';
-      });
-      dropzoneManual.addEventListener('dragleave', () => { dropzoneManual.style.borderColor = ''; });
-      dropzoneManual.addEventListener('drop', e => {
-        e.preventDefault(); dropzoneManual.style.borderColor = '';
-        const f = e.dataTransfer.files[0];
-        if (f && ['image/jpeg', 'image/png'].includes(f.type) && f.size <= CONFIG.MAX_CAPTURA_BYTES) {
-          Mod.archivo = f;
-          mostrarArchivoManual(dropzoneManual, f);
-        } else {
-          GL.notificar('Solo se aceptan JPG o PNG de hasta 5 MB.', 'advertencia');
-        }
-      });
-      archivoManual.addEventListener('change', () => {
-        const f = archivoManual.files[0];
-        if (!f) return;
-        if (!['image/jpeg', 'image/png'].includes(f.type) || f.size > CONFIG.MAX_CAPTURA_BYTES) {
-          GL.notificar('Usá una imagen JPG o PNG de hasta 5 MB.', 'advertencia');
-          archivoManual.value = '';
-          return;
-        }
-        Mod.archivo = f;
-        mostrarArchivoManual(dropzoneManual, f);
-      });
-    }
+    enlazarCapturaManual(panel, g);
+    enlazarCapturaIA(panel, g, { drop: '#dropzone', input: '#archivo', elegir: '#elegir-captura' });
+    enlazarCapturaIA(panel, g, {
+      drop: '#dropzone-correccion', input: '#archivo-correccion'
+    });
 
     const selEstado = g('#estado');
     if (selEstado) selEstado.addEventListener('change', () => {
@@ -716,23 +820,14 @@
       gl.value = r.gf; gv.value = r.gc;
     });
 
-    const drop = g('#dropzone'), input = g('#archivo');
-    if (drop && input) {
-      const elegir = () => input.click();
-      drop.addEventListener('click', e => { if (e.target.id !== 'preview') elegir(); });
-      ['dragenter', 'dragover'].forEach(ev => drop.addEventListener(ev, e => {
-        e.preventDefault(); drop.classList.add('arrastrando');
-      }));
-      ['dragleave', 'drop'].forEach(ev => drop.addEventListener(ev, e => {
-        e.preventDefault(); drop.classList.remove('arrastrando');
-      }));
-      drop.addEventListener('drop', e => { if (e.dataTransfer.files[0]) procesarArchivo(e.dataTransfer.files[0]); });
-      input.addEventListener('change', () => { if (input.files[0]) procesarArchivo(input.files[0]); });
-      const btnElegir = g('#elegir-captura');
-      if (btnElegir) btnElegir.addEventListener('click', elegir);
-    }
-    const analizar = g('#analizar');
-    if (analizar) analizar.addEventListener('click', () => GL.conAccion(analizar, 'analizar', () => analizarCaptura(p)));
+    const analizar = (selector) => {
+      const boton = g(selector);
+      if (boton) boton.addEventListener('click', () =>
+        GL.conAccion(boton, 'analizar', () => analizarCaptura(p, panel)));
+    };
+    analizar('#analizar');
+    analizar('#analizar-ia-correccion');
+
     const rehacer = g('#re-hacer');
     if (rehacer) rehacer.addEventListener('click', () => {
       Mod.datosIA = null; Mod.archivo = null;
@@ -742,10 +837,26 @@
     if (guardar) guardar.addEventListener('click', () => guardarResultado(p, panel));
   }
 
-  function procesarArchivo(file) {
-    const ok = ['image/jpeg', 'image/png'].includes(file.type);
-    if (!ok) { GL.notificar('Formato no admitido. Usá JPG o PNG.', 'error'); return; }
-    if (file.size > CONFIG.MAX_CAPTURA_BYTES) { GL.notificar('La imagen supera los 5 MB.', 'error'); return; }
+  async function procesarArchivo(file, panel) {
+    if (!file || !['image/jpeg', 'image/png'].includes(file.type)) {
+      GL.notificar('Formato no admitido. Usa JPG o PNG.', 'error');
+      return;
+    }
+    if (file.size > CONFIG.MAX_CAPTURA_BYTES) {
+      GL.notificar('La imagen supera los 5 MB.', 'error');
+      return;
+    }
+    if (GL.imagen && typeof GL.imagen.validarContenido === 'function') {
+      try {
+        const contenido = await GL.imagen.validarContenido(file);
+        if (!contenido.ok) { GL.notificar(contenido.mensaje, 'error'); return; }
+      } catch (e) {
+        console.warn('Validación de imagen omitida:', e);
+      }
+    }
+    const forma = capturarForma(panel || document.getElementById('panel-resultado'));
+    Mod.formaActual = forma;
+    if (typeof forma.motivo === 'string') Mod.motivoCorreccion = forma.motivo;
     Mod.archivo = file;
     if (Mod._repintar) Mod._repintar();
   }
@@ -759,33 +870,76 @@
     });
   }
 
-  async function analizarCaptura(p) {
+  /* El modelo puede fallar o devolver valores parciales. Nada se guarda acá:
+     los datos se pintan en un formulario editable y exigen confirmación. */
+  function normalizarDatosIA(data) {
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('El análisis no devolvió datos válidos. Puedes introducir el resultado manualmente.');
+    }
+    const limpio = {};
+    for (const campo of CAMPOS_IA) {
+      const numero = Number(data[campo]);
+      if (!Number.isFinite(numero) || numero < 0) {
+        throw new Error('El análisis devolvió datos incompletos. Revísalos o introduce el resultado manualmente.');
+      }
+      const tope = campo.indexOf('goles_') === 0 ? MAX_GOLES : 100;
+      limpio[campo] = Math.min(tope, Math.round(numero));
+    }
+    return limpio;
+  }
+
+  async function analizarCaptura(p, panelDestino) {
     if (!Mod.archivo || Mod.analizando) return;
+    const panel = panelDestino || document.getElementById('panel-resultado');
+    /* Si el administrador ya escribió algo (por ejemplo, el motivo de una
+       corrección), lo conservamos antes de reemplazar el panel. */
+    Mod.formaActual = capturarForma(panel);
+    if (typeof Mod.formaActual.motivo === 'string') Mod.motivoCorreccion = Mod.formaActual.motivo;
     Mod.analizando = true;
-    const panel = document.getElementById('panel-resultado');
+    if (typeof GL.finEstado === 'function') GL.finEstado(panel);
     GL.estado(panel, 'cargando', {
-      titulo: 'Leyendo la captura…',
-      texto: 'Extrayendo el marcador y las estadísticas visibles. Puedes revisar y corregir los datos antes de guardar.',
+      titulo: 'Analizando captura...',
+      texto: 'Extrayendo el marcador y las estadísticas visibles. Podrás revisar y corregir los datos antes de guardar.',
       icono: 'scan-eye'
     });
-    GL.notificar('Leyendo la captura…', 'info', 'loader-circle');
+    GL.notificar('Analizando captura...', 'info', 'loader-circle');
     iniciarIconos();
+
+    const controlador = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    let temporizador = null;
     try {
-      if (!sb) throw new Error('Supabase no configurado');
+      if (!sb) throw new Error('El servicio de análisis no está disponible.');
       const base64 = await aBase64(Mod.archivo);
-      const { data, error } = await sb.functions.invoke('analizar-captura', {
+      const opciones = {
         body: { image: base64, media_type: Mod.archivo.type }
-      });
+      };
+      if (controlador) opciones.signal = controlador.signal;
+      const resultado = await Promise.race([
+        sb.functions.invoke('analizar-captura', opciones),
+        new Promise((resolver, rechazar) => {
+          temporizador = setTimeout(() => {
+            if (controlador) controlador.abort();
+            rechazar(new Error('El análisis tardó demasiado. Inténtalo nuevamente o introduce el resultado manualmente.'));
+          }, TIEMPO_ESPERA_IA_MS);
+        })
+      ]);
+      const { data, error } = resultado || {};
       if (error) throw new Error(await mensajeFuncion(error));
-      if (!data) throw new Error('La función no devolvió datos');
-      const d = typeof data === 'string' ? JSON.parse(data) : data;
-      Mod.datosIA = d;
-      GL.notificar('Datos extraídos. Confirmá o corregí antes de guardar.', 'exito');
+      if (!data) throw new Error('El análisis no devolvió datos. Puedes introducir el resultado manualmente.');
+      const crudo = typeof data === 'string' ? JSON.parse(data) : data;
+      Mod.datosIA = normalizarDatosIA(crudo);
+      GL.notificar('Datos detectados. Revísalos y confírmalos antes de guardar.', 'exito');
     } catch (e) {
       console.error(e);
-      GL.notificar(GL.mensaje(e, 'analizar', 'la captura') + ' Puedes introducir el resultado manualmente.', 'error');
+      Mod.datosIA = null;
+      GL.notificar(GL.mensaje(e, 'analizar', 'la captura'), 'error');
     } finally {
+      if (temporizador) clearTimeout(temporizador);
       Mod.analizando = false;
+      /* Sin esta limpieza, aria-busy=true bloquea los clics desde CSS aunque
+         el panel ya tenga el formulario editable pintado. */
+      if (typeof GL.finEstado === 'function') GL.finEstado(panel);
+      else if (panel) panel.removeAttribute('aria-busy');
       if (Mod._repintar) Mod._repintar();
     }
   }
@@ -918,6 +1072,22 @@
     return null;
   }
 
+  /* La comprobación rápida evita spinner a quien no es admin. La definitiva
+     recarga el perfil justo antes de escribir, porque un refresh de token o
+     un cambio de rol en otra pestaña podía dejar la caché desactualizada.
+     Nunca sustituye la validación del servidor. */
+  async function verificarPermisoAdmin() {
+    if (typeof GL.asegurarAdmin === 'function') {
+      try { if (await GL.asegurarAdmin()) return true; }
+      catch (e) { console.warn('No se pudo refrescar el perfil antes de guardar:', e); }
+    } else if (typeof Auth !== 'undefined' && Auth && Auth.usuario && Auth.jugador &&
+               typeof Auth.cargarPerfil === 'function') {
+      try { await Auth.cargarPerfil(true); }
+      catch (e) { console.warn('No se pudo refrescar el perfil antes de guardar:', e); }
+    }
+    return GL.esAdmin();
+  }
+
   async function guardarResultado(p, panel) {
     if (Mod.guardando) return;
     if (!GL.esAdmin()) {
@@ -933,6 +1103,10 @@
     if (btn) btn.disabled = true;
 
     try {
+      if (!(await verificarPermisoAdmin())) {
+        GL.notificar('Tu sesión ya no tiene permisos de administrador. Vuelve a iniciar sesión antes de guardar.', 'error');
+        return;
+      }
       const esCorreccion = !!p && !!p.estado && p.estado !== 'pendiente';
       const selEstado = panel.querySelector('#estado');
       const estado = selEstado ? selEstado.value : 'jugado';
@@ -1024,6 +1198,7 @@
       });
 
       const user = (await sb.auth.getUser()).data.user;
+      if (!user || !user.id) throw new Error('Tu sesión venció. Vuelve a iniciar sesión antes de guardar.');
       const { data, error } = await sb.rpc('gl_guardar_resultado', {
         p_partido_id:      p.id,
         p_torneo_id:       GL.torneoId(),
@@ -1091,6 +1266,8 @@
   Mod.confirmarCambio = confirmarCambio;
   Mod.respuestaConfirmada = respuestaConfirmada;
   Mod.validarStats = validarStats;
+  Mod.normalizarDatosIA = normalizarDatosIA;
+  Mod.verificarPermisoAdmin = verificarPermisoAdmin;
   Mod.guardarResultado = guardarResultado;
   Mod.jornadasAbiertas = jornadasAbiertas;
   Mod.jornadaElegida = jornadaElegida;
