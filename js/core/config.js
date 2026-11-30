@@ -12,7 +12,7 @@ const CONFIG = {
   VERSION: '1.6.0',
   /* Revisión de caché para los módulos cargados bajo demanda. Cambia cuando se
      modifica un módulo sin alterar la versión funcional de la aplicación. */
-  REVISION: 'jornadas-contexto-1',
+  REVISION: 'mejoras-podios-1',
   LIBPHONENUMBER_VERSION: '1.13.17',
   BUCKET_CAPTURAS: 'capturas-partidos',
   BUCKET_AVATARES: 'avatares',
