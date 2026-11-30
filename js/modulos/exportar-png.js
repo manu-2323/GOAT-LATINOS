@@ -617,12 +617,16 @@
     .ea-valor{font-size:16px;font-weight:800;font-variant-numeric:tabular-nums}
     .ea-sin{font-size:11px;color:#7A828E;padding:18px 0;text-align:center}
     .ea-destacados{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:14px}
-    .ea-dest{height:140px;padding:14px;border:1px solid #3B434D;border-radius:12px;background:#20252B}
-    .ea-dest h3{font-size:12px;font-weight:800;color:#FF6B7A;margin-bottom:10px}
-    .ea-marcador{font-size:30px;font-weight:800;color:#F5F6F7;font-variant-numeric:tabular-nums}
+    .ea-dest{height:140px;padding:14px;border:1px solid #E8C36A;border-radius:12px;
+      background:#211E17;background:linear-gradient(155deg,rgba(232,195,106,.12),#211E17 70%)}
+    .ea-dest h3{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:800;
+      color:#E8C36A;margin-bottom:10px}
+    .ea-mvp-badge{font-size:9px;font-weight:800;letter-spacing:.16em;color:#17191D;
+      background:#E8C36A;border-radius:999px;padding:2px 7px}
+    .ea-marcador{font-size:30px;font-weight:800;color:#E8C36A;font-variant-numeric:tabular-nums}
     .ea-duelo{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
     .ea-nota-dest{font-size:10px;color:#9299A3;margin-top:6px}
-    .ea-jugador{font-size:17px;font-weight:800;overflow-wrap:anywhere}
+    .ea-jugador{font-size:17px;font-weight:800;color:#E8C36A;overflow-wrap:anywhere}
     .ea-podios-seccion{margin:12px 40px 0}
     .ea-podios-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
     .ea-podio{min-height:112px;padding:10px;border:1px solid #2E353D;border-radius:10px;background:#14171B}
@@ -764,7 +768,7 @@
                   textoPlano(partido.jornada) + '</div>'
               : '<div class="ea-sin">Sin partidos jugados en la jornada.</div>') +
           '</div>' +
-          '<div class="ea-dest"><h3>JUGADOR DESTACADO</h3>' +
+          '<div class="ea-dest"><h3>JUGADOR DESTACADO <span class="ea-mvp-badge">MVP</span></h3>' +
             (jugador
               ? '<div class="ea-jugador">' + textoPlano(jugador.nombre) + '</div>' +
                 '<div class="ea-duelo">' + jugador.gf + ' goles · ' + jugador.vallas +

@@ -346,6 +346,46 @@
   font-variant-numeric: var(--gl-numeric);
 }
 
+/* Reconocimientos de la jornada: dorado sobre fondo oscuro. */
+.ea-destacados { --gl-reconocimiento-gold: #E8C36A; }
+
+.ea-partido-destacado,
+.ea-jugador-destacado {
+  border-color: rgba(232, 195, 106, .45);
+  background: linear-gradient(155deg, rgba(232, 195, 106, .10), var(--gl-surface-1) 62%);
+  box-shadow: inset 0 0 0 1px rgba(232, 195, 106, .08), var(--gl-shadow-1, none);
+}
+
+.ea-partido-destacado .ea-card-cab,
+.ea-jugador-destacado .ea-card-cab { border-bottom-color: rgba(232, 195, 106, .28); }
+
+.ea-partido-destacado .ea-card-cab h3,
+.ea-jugador-destacado .ea-card-cab h3,
+.ea-partido-destacado .ea-card-cab h3 i,
+.ea-jugador-destacado .ea-card-cab h3 i { color: var(--gl-reconocimiento-gold); }
+
+.ea-partido-destacado .ea-marcador {
+  border-color: rgba(232, 195, 106, .5);
+  background: rgba(232, 195, 106, .09);
+}
+
+.ea-partido-destacado .ea-marcador strong,
+.ea-destacado-jugador p { color: var(--gl-reconocimiento-gold); }
+
+.ea-mvp {
+  align-self: center;
+  padding: 2px 8px;
+  border: 1px solid rgba(232, 195, 106, .55);
+  border-radius: 999px;
+  background: linear-gradient(135deg, #F4D68B, var(--gl-reconocimiento-gold));
+  color: #17191D;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .16em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
 .ea-tabla-wrap {
   width: 100%;
   overflow-x: auto;

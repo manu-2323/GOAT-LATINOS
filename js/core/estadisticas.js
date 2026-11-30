@@ -337,19 +337,29 @@
 
       const porClave = {};
       const ranking = (config) => {
-        const activos = filas.filter(f => numero(f[config.clave]) > 0);
+        /* Las categorías 'asc' admiten el cero (portería en 0), pero nunca
+           incluyen a quien no disputó un partido real: tendría GC = 0
+           artificial y ocuparía el podio sin haber jugado. */
+        const ascendente = config.direccion === 'asc';
+        const activos = filas.filter(f => ascendente
+          ? numero(f.pj) > 0 && numero(f[config.clave]) >= 0
+          : numero(f[config.clave]) > 0);
         activos.forEach(f => {
           const k = String(numero(f[config.clave]));
           porClave[config.id] = porClave[config.id] || {};
           porClave[config.id][k] = (porClave[config.id][k] || 0) + 1;
         });
-        const ordenados = activos.slice().sort((a, b) =>
-          numero(b[config.clave]) - numero(a[config.clave]) ||
-          config.desempate.reduce((acc, regla) => acc ||
-            (regla.direccion === 'asc'
-              ? texto(a[regla.clave]).localeCompare(texto(b[regla.clave]), 'es')
-              : numero(b[regla.clave]) - numero(a[regla.clave])), 0) ||
-          texto(a.nombre).localeCompare(texto(b.nombre), 'es'));
+        const ordenados = activos.slice().sort((a, b) => {
+          const principal = ascendente
+            ? numero(a[config.clave]) - numero(b[config.clave])
+            : numero(b[config.clave]) - numero(a[config.clave]);
+          return principal ||
+            config.desempate.reduce((acc, regla) => acc ||
+              (regla.direccion === 'asc'
+                ? texto(a[regla.clave]).localeCompare(texto(b[regla.clave]), 'es')
+                : numero(b[regla.clave]) - numero(a[regla.clave])), 0) ||
+            texto(a.nombre).localeCompare(texto(b.nombre), 'es');
+        });
         const conteo = porClave[config.id] || {};
         let puesto = 0, anterior = null;
         return ordenados.map((f, i) => {
@@ -379,8 +389,9 @@
           desempate: [{ clave: 'gf' }, { clave: 'vallas' }]
         },
         {
-          id: 'destacado', titulo: 'Jugador destacado acumulado', clave: 'score', sufijo: ' pts',
-          nota: 'Goles reales + vallas invictas',
+          id: 'menos_goles', titulo: 'Menos goles recibidos acumulados', clave: 'gc',
+          direccion: 'asc', sufijo: '',
+          nota: 'Menos GC · solo partidos jugados',
           desempate: [{ clave: 'gf' }, { clave: 'vallas' }]
         }
       ];

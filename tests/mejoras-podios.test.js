@@ -107,8 +107,22 @@ describe('Podios acumulados por grupo', () => {
     expect(goles.filas.every(f => f.compartida)).toBe(true);
     expect(goles.filas.map(f => f.id)).toEqual(['j1', 'j2']);
 
-    const destacado = podios.categorias.find(c => c.id === 'destacado');
-    expect(destacado.filas[0].id).toBe('j2');
+    const menosGoles = podios.categorias.find(c => c.id === 'menos_goles');
+    expect(menosGoles.titulo).toBe('Menos goles recibidos acumulados');
+    expect(menosGoles.filas.map(f => [f.id, f.gc])).toEqual([
+      ['j1', 1], ['j2', 3], ['j3', 6]
+    ]);
+    expect(podios.categorias.some(c => c.id === 'destacado')).toBe(false);
+  });
+
+  it('incluye la portería en 0 en el podio de menos goles recibidos y excluye a quien no jugó', () => {
+    const sinGolesRecibidos = [partido('s1', 'gA', 1, 'j2', 'j3', 'jugado', 0, 0)];
+    const podios = window.EST.calcularPodiosAcumulados(sinGolesRecibidos, OPCIONES);
+    const categoria = podios.categorias.find(c => c.id === 'menos_goles');
+
+    expect(categoria.filas.map(f => [f.id, f.gc])).toEqual([['j2', 0], ['j3', 0]]);
+    expect(categoria.filas.every(f => f.posicion === 1 && f.compartida)).toBe(true);
+    expect(categoria.filas.some(f => f.id === 'j1' || f.id === 'j4')).toBe(false);
   });
 
   it('muestra todos los empatados aunque superen los tres primeros lugares', () => {
@@ -169,11 +183,31 @@ describe('Vista y exportación de podios', () => {
     expect(html).toContain('PODIOS ACUMULADOS — GRUPO A');
     expect(html).toContain('Acumulado hasta J5');
     expect(html).toContain('distinto del informe de jornada');
+    expect(html).toContain('Menos goles recibidos acumulados');
+    expect(html).not.toContain('Jugador destacado acumulado');
     const escapado = Mod._interno.htmlPodios(
       window.EST.calcularPodiosAcumulados(EMPATES, OPCIONES), 'A'
     );
     expect(escapado).toContain('Jugador Cuatro &amp; &lt;marcado&gt;');
     expect(escapado).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
+  });
+
+  it('resalta en dorado ambos reconocimientos y etiqueta al jugador como MVP', () => {
+    const Mod = cargarStats();
+    const informe = window.EST.calcularInformeJornada([HISTORIAL[0]], {
+      grupoId: 'gA', jornada: 1, jugadores: JUGADORES, estadoJornada: 'cerrada'
+    });
+    const html = Mod._interno.htmlDestacados(informe, 'A');
+
+    expect(html).toContain('ea-partido-destacado');
+    expect(html).toContain('ea-jugador-destacado');
+    expect(html).toContain('class="ea-mvp"');
+    expect(html).toContain('>MVP<');
+    expect(html).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u);
+
+    const css = leer('css/estadisticas-avanzadas.css');
+    expect(css).toContain('.ea-partido-destacado,');
+    expect(css).toContain('#E8C36A');
   });
 
   it('conserva todas las secciones del informe PNG y añade los podios sin controles', () => {
@@ -189,6 +223,9 @@ describe('Vista y exportación de podios', () => {
     expect(html).toContain('PODIOS ACUMULADOS — GRUPO A');
     expect(html).toContain('PARTIDO DESTACADO');
     expect(html).toContain('JUGADOR DESTACADO');
+    expect(html).toContain('>MVP<');
+    expect(html).toContain('Menos goles recibidos acumulados');
+    expect(html).toContain('#E8C36A');
     expect(html).toContain('Detalle por jugador');
     expect(html).toContain('GOATS LATINOS');
     expect(html).not.toContain('<button');

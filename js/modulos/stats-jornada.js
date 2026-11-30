@@ -282,7 +282,8 @@
               'Las resoluciones administrativas no generan rendimiento real.')) +
       '</article>' +
       '<article class="ea-card ea-jugador-destacado">' +
-        '<div class="ea-card-cab"><h3>' + icono('award', 17) + 'Jugador destacado</h3></div>' +
+        '<div class="ea-card-cab"><h3>' + icono('award', 17) + 'Jugador destacado' +
+          '<span class="ea-mvp" aria-label="MVP de la jornada">MVP</span></h3></div>' +
         (jugador
           ? '<div class="ea-destacado-jugador">' +
               '<span class="ea-avatar enorme">' + esc(GL.iniciales(jugador.nombre)) + '</span>' +
@@ -379,7 +380,7 @@
   /* Superficie de prueba: mismas funciones puras que usa la vista. */
   Mod._interno = {
     nombreArchivo, htmlPagina, htmlTarjetas, htmlResumen, htmlPodios,
-    htmlHistorial, codigoPais, valorPodio
+    htmlHistorial, htmlDestacados, codigoPais, valorPodio
   };
   Modulos['stats-jornada'] = Mod;
 })();
