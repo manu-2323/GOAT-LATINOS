@@ -262,6 +262,146 @@
     },
 
     /* ------------------------------------------------------------------
+       calcularPodiosAcumulados(partidos, opciones)
+       Ranking derivado de TODAS las jornadas válidas del grupo. Nunca
+       persiste nada: recalcular tras una corrección reemplaza el resultado,
+       no lo duplica. Los pendientes, anulados, jornadas libres y decisiones
+       administrativas NO aportan goles, vallas ni diferencia reales.
+
+       Los empates comparten puesto y se ordenan por desempates fijos. Si
+       varios jugadores empatan en el tercer puesto, todos se muestran.
+    ------------------------------------------------------------------ */
+    calcularPodiosAcumulados(partidos, opciones) {
+      const o = opciones || {};
+      const todas = Array.isArray(partidos) ? partidos : [];
+      const total = Number(o.totalJornadas);
+      const limite = Number.isFinite(total) && total > 0 ? total : null;
+      const enAlcance = p => !!p &&
+        (!o.torneoId || !p.torneo_id || p.torneo_id === o.torneoId) &&
+        (!o.grupoId || p.grupo_id === o.grupoId) &&
+        (!limite || (Number(p.jornada) >= 1 && Number(p.jornada) <= limite)) &&
+        !!p.local_id && !!p.visitante_id && p.anulado !== true;
+
+      const vistos = new Set();
+      const lista = todas.filter(p => {
+        if (!enAlcance(p)) return false;
+        if (!ESTADOS_INFORME.has(String(p.estado || ''))) return false;
+        const clave = [p.torneo_id, p.grupo_id, p.jornada, p.local_id, p.visitante_id].join('|');
+        if (vistos.has(clave)) return false;
+        vistos.add(clave);
+        return true;
+      });
+
+      const cl = EST.calcularClasificacion(lista);
+      const gr = EST.calcularGolesReales(lista);
+      const vi = EST.calcularVallasInvictas(lista);
+      const pr = EST.calcularPromedios(lista);
+      const porId = id => (o.jugadores || []).find(j => j && j.id === id) || null;
+      const nombre = id => {
+        const j = porId(id);
+        return j ? (j.nombre_usuario || j.nombre || id) : (GL.nombreJugador ? GL.nombreJugador(id) : id);
+      };
+      const pais = id => {
+        const j = porId(id);
+        return j && j.pais ? j.pais : (GL.paisJugador ? GL.paisJugador(id) : '');
+      };
+
+      const ids = new Set([
+        ...(o.jugadores || []).filter(j => !o.grupoId || !j || !j.grupo_id || j.grupo_id === o.grupoId)
+          .map(j => j && j.id).filter(Boolean),
+        ...cl.map(s => s.id), ...gr.map(s => s.id), ...vi.map(s => s.id), ...pr.map(s => s.id)
+      ]);
+      const filas = Array.from(ids).map(id => {
+        const c = cl.find(s => s.id === id) || {};
+        const g = gr.find(s => s.id === id) || {};
+        const v = vi.find(s => s.id === id) || {};
+        const m = pr.find(s => s.id === id) || {};
+        const gf = numero(g.gf), gc = numero(g.gc), vallas = numero(v.vallas);
+        return {
+          id,
+          nombre: nombre(id),
+          pais: pais(id),
+          pj: numero(g.pj),
+          gf, gc,
+          dif: numero(g.dif),
+          vallas,
+          score: gf + vallas,
+          puntosReglamentarios: numero(c.pts),
+          pjReglamentario: numero(c.pj),
+          posN: numero(m.posN),
+          paseN: numero(m.paseN),
+          promPos: numero(m.promPos),
+          promPase: numero(m.promPase)
+        };
+      });
+
+      const porClave = {};
+      const ranking = (config) => {
+        const activos = filas.filter(f => numero(f[config.clave]) > 0);
+        activos.forEach(f => {
+          const k = String(numero(f[config.clave]));
+          porClave[config.id] = porClave[config.id] || {};
+          porClave[config.id][k] = (porClave[config.id][k] || 0) + 1;
+        });
+        const ordenados = activos.slice().sort((a, b) =>
+          numero(b[config.clave]) - numero(a[config.clave]) ||
+          config.desempate.reduce((acc, regla) => acc ||
+            (regla.direccion === 'asc'
+              ? texto(a[regla.clave]).localeCompare(texto(b[regla.clave]), 'es')
+              : numero(b[regla.clave]) - numero(a[regla.clave])), 0) ||
+          texto(a.nombre).localeCompare(texto(b.nombre), 'es'));
+        const conteo = porClave[config.id] || {};
+        let puesto = 0, anterior = null;
+        return ordenados.map((f, i) => {
+          const k = String(numero(f[config.clave]));
+          if (k !== anterior) { puesto = i + 1; anterior = k; }
+          return Object.assign({}, f, {
+            posicion: puesto,
+            compartida: (conteo[k] || 0) > 1
+          });
+        }).filter(f => f.posicion <= 3);
+      };
+
+      const configuraciones = [
+        {
+          id: 'goles', titulo: 'Goles reales acumulados', clave: 'gf', sufijo: '',
+          nota: 'Solo partidos jugados en FC Mobile',
+          desempate: [{ clave: 'dif' }, { clave: 'vallas' }]
+        },
+        {
+          id: 'vallas', titulo: 'Porterías en 0 acumuladas', clave: 'vallas', sufijo: '',
+          nota: 'Sin resoluciones por expulsión',
+          desempate: [{ clave: 'gf' }, { clave: 'dif' }]
+        },
+        {
+          id: 'diferencia', titulo: 'Mejor diferencia real acumulada', clave: 'dif', sufijo: '',
+          nota: 'GF real − GC real',
+          desempate: [{ clave: 'gf' }, { clave: 'vallas' }]
+        },
+        {
+          id: 'destacado', titulo: 'Jugador destacado acumulado', clave: 'score', sufijo: ' pts',
+          nota: 'Goles reales + vallas invictas',
+          desempate: [{ clave: 'gf' }, { clave: 'vallas' }]
+        }
+      ];
+
+      const jornadas = Array.from(new Set(lista.map(p => Number(p.jornada)).filter(Number.isFinite)))
+        .sort((a, b) => a - b);
+
+      return {
+        torneoId: o.torneoId || null,
+        grupoId: o.grupoId || null,
+        nombreGrupo: o.nombreGrupo || (o.grupo && o.grupo.nombre) || null,
+        jornadas,
+        partidos: lista.length,
+        jugadores: filas,
+        categorias: configuraciones.map(config => Object.assign({}, config, {
+          filas: ranking(config)
+        }))
+      };
+    },
+
+    /* ------------------------------------------------------------------
        calcularInformeJornada(partidos, opciones)
        Informe 100% derivado, de solo lectura. Nunca escribe ni persiste.
 

@@ -5,6 +5,16 @@
    ===================================================================== */
 (function () {
   const MAX_JORNADAS = 30; // Rango permitido para el total de jornadas (1..30)
+  const BORRADOR_JORNADA_VERSION = 1;
+
+  /* El borrador vive solo en el navegador y contiene exclusivamente los
+     campos del formulario. Nunca se guardan correos, claves, tokens ni el
+     id de la cuenta: la clave se limita al torneo activo. */
+  let _borradorJornadaTemporizador = null;
+  let _borradorJornadaSucio = false;
+  let _avisoSalidaBorrador = null;
+  let _secuenciaBorrador = 0;
+  let _guardandoJornadaManual = false;
 
   const Mod = {
     titulo: 'Administración',
@@ -16,6 +26,11 @@
 
     destruir() {
       try { cerrarMenuAcciones(); } catch (e) { console.warn('[admin] cleanup', e); }
+      if (_borradorJornadaTemporizador) {
+        clearTimeout(_borradorJornadaTemporizador);
+        _borradorJornadaTemporizador = null;
+      }
+      if (!_borradorJornadaSucio) retirarAvisoSalidaBorrador();
     },
 
     async render(el) {
@@ -1657,6 +1672,7 @@
               : '<option value="">Sin grupos disponibles</option>') +
           '</select></label>' +
         '</div>' +
+        '<p class="muted nt-borrador-estado" id="nt-borrador-estado" role="status" aria-live="polite"></p>' +
         '<div id="nt-partidos">' + filaPartidoHTML(grupoInicial, {}) + '</div>' +
         '<div class="seccion-acciones" style="flex-wrap:wrap;gap:8px;margin-top:8px">' +
           '<button type="button" class="btn sec" id="nt-agregar-partido">' + icono('plus', 16) + 'Agregar partido</button>' +
@@ -2036,7 +2052,171 @@
     });
   }
 
+  /* ---------------- Borrader del formulario manual de jornadas ----------
+     Autoguardado local, sin credenciales. El servidor sigue siendo la única
+     fuente oficial: tras un guardado correcto el borrador se elimina para
+     que la misma jornada no vuelva a enviarse por duplicado. */
+  function claveBorradorJornada() {
+    const t = (typeof GL.torneo === 'function' ? GL.torneo() : null) || {};
+    return 'gl-borrador-jornada-manual:v' + BORRADOR_JORNADA_VERSION + ':' +
+      (t.id || 'sin-torneo');
+  }
+
+  function capturarBorradorJornada(cont) {
+    if (!cont) return null;
+    const valor = selector => {
+      const n = cont.querySelector(selector);
+      return n ? String(n.value || '') : '';
+    };
+    const partidos = Array.from(cont.querySelectorAll('[data-fila-partido]')).map(fila => ({
+      local: valorDesde(fila, '[data-local]'),
+      visitante: valorDesde(fila, '[data-visita]')
+    }));
+    return {
+      numero: valor('#nt-manual-numero'),
+      fecha: valor('#nt-manual-fecha'),
+      grupo: valor('#nt-manual-grupo'),
+      partidos
+    };
+  }
+
+  function valorDesde(raiz, selector) {
+    const n = raiz.querySelector(selector);
+    return n ? String(n.value || '') : '';
+  }
+
+  function installarAvisoSalidaBorrador() {
+    if (_avisoSalidaBorrador || typeof window === 'undefined') return;
+    _avisoSalidaBorrador = e => {
+      if (!_borradorJornadaSucio) return undefined;
+      const texto = 'Los cambios de la jornada todavía no se guardaron en el servidor. ¿Salir de todos modos?';
+      if (e) { e.preventDefault(); e.returnValue = texto; }
+      return texto;
+    };
+    window.addEventListener('beforeunload', _avisoSalidaBorrador);
+  }
+
+  function retirarAvisoSalidaBorrador() {
+    if (!_avisoSalidaBorrador || typeof window === 'undefined') return;
+    window.removeEventListener('beforeunload', _avisoSalidaBorrador);
+    _avisoSalidaBorrador = null;
+  }
+
+  function estadoBorradorJornada(cont, texto, tipo) {
+    if (!cont) return;
+    const n = cont.querySelector('#nt-borrador-estado');
+    if (!n) return;
+    n.textContent = texto || '';
+    n.setAttribute('data-estado', tipo || '');
+  }
+
+  async function guardarBorradorJornada(cont) {
+    const secuencia = ++_secuenciaBorrador;
+    estadoBorradorJornada(cont, 'Guardando…', 'guardando');
+    try {
+      /* Un microtask deja que el indicador se pinte antes de escribir. */
+      await Promise.resolve();
+      const datos = capturarBorradorJornada(cont);
+      if (!datos || typeof localStorage === 'undefined') throw new Error('Almacenamiento local no disponible.');
+      const registro = {
+        version: BORRADOR_JORNADA_VERSION,
+        guardado_en: new Date().toISOString(),
+        datos
+      };
+      localStorage.setItem(claveBorradorJornada(), JSON.stringify(registro));
+      if (secuencia !== _secuenciaBorrador) return false;
+      _borradorJornadaSucio = false;
+      retirarAvisoSalidaBorrador();
+      estadoBorradorJornada(cont, 'Guardado', 'guardado');
+      return true;
+    } catch (e) {
+      if (secuencia === _secuenciaBorrador) {
+        _borradorJornadaSucio = true;
+        installarAvisoSalidaBorrador();
+        estadoBorradorJornada(cont, 'No se pudo guardar', 'error');
+      }
+      return false;
+    }
+  }
+
+  function programarGuardadoBorrador(cont) {
+    _borradorJornadaSucio = true;
+    installarAvisoSalidaBorrador();
+    estadoBorradorJornada(cont, 'Guardando…', 'guardando');
+    if (_borradorJornadaTemporizador) clearTimeout(_borradorJornadaTemporizador);
+    _borradorJornadaTemporizador = setTimeout(() => {
+      _borradorJornadaTemporizador = null;
+      guardarBorradorJornada(cont);
+    }, 220);
+  }
+
+  /* Delegación en el contenedor: sigue funcionando aunque se repinten las
+     filas de partido, sin volver a registrar listeners en cada render. */
+  function enlazarBorradorJornada(cont) {
+    if (!cont || cont._borradorEnlazado) return;
+    cont._borradorEnlazado = true;
+    const cambio = e => {
+      const t = e.target;
+      if (!t || !t.matches) return;
+      if (!t.matches('#nt-manual-numero, #nt-manual-fecha, #nt-manual-grupo, [data-local], [data-visita]')) return;
+      programarGuardadoBorrador(cont);
+    };
+    cont.addEventListener('input', cambio);
+    cont.addEventListener('change', cambio);
+    restaurarBorradorJornada(cont);
+  }
+
+  function restaurarBorradorJornada(cont) {
+    let registro = null;
+    try {
+      if (typeof localStorage === 'undefined') return false;
+      const crudo = localStorage.getItem(claveBorradorJornada());
+      if (!crudo) return false;
+      registro = JSON.parse(crudo);
+    } catch (e) { return false; }
+    if (!registro || registro.version !== BORRADOR_JORNADA_VERSION || !registro.datos) return false;
+    const d = registro.datos;
+    const asignar = (selector, valor) => {
+      const n = cont && cont.querySelector(selector);
+      if (n && valor !== undefined && valor !== null && valor !== '') n.value = String(valor);
+    };
+    asignar('#nt-manual-numero', d.numero);
+    asignar('#nt-manual-fecha', d.fecha);
+    asignar('#nt-manual-grupo', d.grupo);
+    if (Array.isArray(d.partidos) && d.partidos.length) {
+      const filas = d.partidos.map(p => ({
+        local: p.local !== undefined ? p.local : p.local_id,
+        visitante: p.visitante !== undefined ? p.visitante : p.visitante_id
+      }));
+      renderFilasPartido(cont, d.grupo || '', filas);
+    }
+    _borradorJornadaSucio = false;
+    retirarAvisoSalidaBorrador();
+    estadoBorradorJornada(cont, 'Guardado', 'guardado');
+    return true;
+  }
+
+  function limpiarBorradorJornada(cont) {
+    _secuenciaBorrador++;
+    if (_borradorJornadaTemporizador) {
+      clearTimeout(_borradorJornadaTemporizador);
+      _borradorJornadaTemporizador = null;
+    }
+    try { if (typeof localStorage !== 'undefined') localStorage.removeItem(claveBorradorJornada()); }
+    catch (e) { /* no hay nada más que limpiar */ }
+    _borradorJornadaSucio = false;
+    retirarAvisoSalidaBorrador();
+    estadoBorradorJornada(cont, 'Guardado', 'guardado');
+  }
+
   async function guardarJornadaManual(cont, root) {
+    if (_guardandoJornadaManual) return;
+    _guardandoJornadaManual = true;
+    try { await ejecutarGuardadoJornadaManual(cont, root); }
+    finally { _guardandoJornadaManual = false; }
+  }
+
+  async function ejecutarGuardadoJornadaManual(cont, root) {
     const torneo = GL.torneo();
     if (!torneo) { GL.notificar('No hay torneo activo.', 'error'); return; }
     const n = Number(cont.querySelector('#nt-manual-numero').value);
@@ -2081,6 +2261,9 @@
       });
       const r = leerRpc(data, error, 'No se pudo guardar la jornada.');
       if (!r.ok) { GL.notificar(r.mensaje, 'error'); btn.disabled = false; btn.textContent = 'Guardar jornada'; return; }
+      /* El servidor ya confirmó la jornada: el borrador se descarta para que
+         un reingreso al formulario no vuelva a enviar la misma carga. */
+      limpiarBorradorJornada(cont);
       await recargarContextoAdmin();
       GL.notificar(r.mensaje || 'Jornada ' + n + ' guardada para el ' + aDDMMYYYY(fechaISO) + '.', 'exito');
       Mod.render(root);
@@ -2758,6 +2941,7 @@
     enlazarFilasPartido(cont);
     const guardarJornada = cont.querySelector('#nt-guardar-jornada');
     if (guardarJornada) guardarJornada.addEventListener('click', () => guardarJornadaManual(cont, root));
+    enlazarBorradorJornada(cont);
     cont.querySelectorAll('[data-nt-borrar-jornada]').forEach(b => b.addEventListener('click', () => {
       borrarJornadaManual(b.dataset.ntBorrarJornada, b.dataset.grupo, root);
     }));
@@ -4187,7 +4371,13 @@
     validarTotal, leerRpc,
     conTimeout, correoClave, avisoCreacionBloqueada, registrarIntento,
     resultadoInvoke, clasificarErrorCreacion, consultarEstadoCreacion, ejecutarCreacion,
-    estadoCrear: () => ({ enCurso: estadoCrear.enCurso, correos: Array.from(estadoCrear.correos.entries()) })
+    estadoCrear: () => ({ enCurso: estadoCrear.enCurso, correos: Array.from(estadoCrear.correos.entries()) }),
+    borradorJornada: {
+      clave: claveBorradorJornada, capturar: capturarBorradorJornada,
+      programar: programarGuardadoBorrador, guardar: guardarBorradorJornada,
+      restaurar: restaurarBorradorJornada, limpiar: limpiarBorradorJornada,
+      enlazar: enlazarBorradorJornada, guardarJornadaManual
+    }
   };
 
   Modulos.admin = Mod;

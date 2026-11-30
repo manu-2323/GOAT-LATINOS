@@ -161,7 +161,10 @@ async function mostrar(id) {
   vista.innerHTML = GL.skeleton(6);
   iniciarIconos();
   try {
-    await GL.cargarContexto(true);
+    /* El arranque, el login, el reintento y el cambio de sesión ya cargaron
+       contexto fresco. Reutilizar esa promesa evita 8 consultas por cada
+       navegación; si fue invalidado, la misma llamada vuelve a consultar. */
+    await GL.cargarContexto(false);
     if (token !== _tokenVista) return;
     if (nivel === 'admin' && !(await GL.asegurarAdmin(vista))) {
       enlazarLogin(vista); iniciarIconos(); return;
@@ -183,6 +186,10 @@ async function mostrar(id) {
       enlazarLogin(vista);
       iniciarIconos();
     }
+  } finally {
+    /* Un skeleton deja aria-busy en el contenedor; si el módulo no lo limpia,
+       el navegador seguiría bloqueando clics sobre un formulario ya visible. */
+    if (token === _tokenVista && vista) vista.removeAttribute('aria-busy');
   }
 }
 
@@ -190,6 +197,19 @@ function enlazarLogin(root) {
   root.querySelectorAll('[data-login]').forEach(b => b.addEventListener('click', () => {
     PantallaAuth.mostrar(() => { dibujarMenu(); pintarSesion(); mostrar(_rutaActual); });
   }));
+}
+
+/* No se activa Realtime global: sólo la bandeja de notificaciones tiene un
+   canal, y sus eventos ya se deduplican. Para jornadas/partidos se prefiere
+   invalidar al volver a la pestaña, sin repintar ni borrar formularios. */
+function conectarVisibilidad() {
+  let ultimaSalida = Date.now();
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') { ultimaSalida = Date.now(); return; }
+    if (Date.now() - ultimaSalida < 30000) return;
+    ultimaSalida = Date.now();
+    GL.invalidar();
+  });
 }
 
 function conectarOffline() {
@@ -235,6 +255,7 @@ async function arrancar() {
   _rutaInicial = idDeHash();
   try {
     conectarOffline();
+    conectarVisibilidad();
     conectarMenu();
     conectarAccesibilidad();
     conectarReintento();
@@ -294,9 +315,13 @@ window.addEventListener('gl:auth', async e => {
   /* onAuthStateChange también dispara durante arrancar(). Responder ahí
      provocaría un render competing con la restauración de la ruta. */
   if (!_arranqueCompleto) return;
-  // Sin sesión no se consulta el contexto; un SIGNED_OUT del refresco no
-  // debe disparar lecturas prematuras.
-  try { if (Auth.usuario) await GL.cargarContexto(true); } catch (err) { console.warn(err); }
+  // Sin sesión no se consulta el contexto; un TOKEN_REFRESHED con la misma
+  // identidad tampoco: sólo invalida la caché y conserva el DOM.
+  const recargarSesion = cambioDeSesion || evento === 'SIGNED_IN' ||
+    evento === 'SIGNED_OUT' || evento === 'PROFILE_UPDATED';
+  if (recargarSesion) {
+    try { if (Auth.usuario) await GL.cargarContexto(true); } catch (err) { console.warn(err); }
+  }
   if (PantallaAuth.obligatorio && !Auth.usuario) {
     exigirLogin(_rutaActual);
     return;
@@ -309,8 +334,8 @@ window.addEventListener('gl:auth', async e => {
     fijarHashRuta(_rutaActual);
   }
 
-  /* Un TOKEN_REFRESHED con la misma identidad actualiza el contexto y el
-     chrome, pero NO reemplaza el DOM: conserva foco, filtros y formularios. */
+  /* Sólo un cambio real de sesión reemplaza el DOM. Un refresh de token
+     conserva foco, filtros y formularios; su caché ya fue invalidada. */
   if (cambioDeSesion || evento === 'SIGNED_IN' || evento === 'SIGNED_OUT' || evento === 'PROFILE_UPDATED') {
     await mostrar(_rutaActual);
   } else {

@@ -11,12 +11,16 @@
 
     async render(el) {
       el.innerHTML = GL.skeleton(6, 20, true);
-      try {
-        await GL.cargarContexto(true);
-      } catch (e) {
-        el.innerHTML = GL.error(e && e.message, 'triangle-alert', 'el inicio');
-        iniciarIconos();
-        return;
+      /* El router ya cargó el contexto. Sólo se pide de nuevo si el módulo se
+         monta de forma aislada o la sesión lo invalidó mientras tanto. */
+      if (!GL.ctx || !GL.ctx.torneo) {
+        try {
+          await GL.cargarContexto(true);
+        } catch (e) {
+          el.innerHTML = GL.error(e && e.message, 'triangle-alert', 'el inicio');
+          iniciarIconos();
+          return;
+        }
       }
       if (GL.esAdmin()) await renderAdmin(el);
       else await renderJugador(el);
@@ -25,9 +29,10 @@
 
   /* ---------- Utilidades compartidas ---------- */
 
-  /* La jornada se resuelve dentro del mismo grupo y torneo. Antes se aceptaba
-     cualquier jornada con el mismo número (por ejemplo, la J2 de Grupo B),
-     lo que inventaba un próximo partido para un jugador del Grupo A. */
+  /* La jornada se resuelve dentro del mismo grupo y torneo. La expresión
+     anterior fechaJornada(jornadaDe(p)) aceptaba cualquier jornada con el
+     mismo número (por ejemplo, la J2 de Grupo B) e inventaba un próximo
+     partido para un jugador del Grupo A. */
   function jornadaDe(partido, grupoId, torneoId) {
     const lista = (GL.ctx.jornadas || []).filter(j => {
       if (!j || j.virtual) return false;
@@ -77,6 +82,21 @@
       '<span class="ini-acceso-ico">' + icono(iconoNombre, 20) + '</span>' +
       '<span><strong>' + esc(etiqueta) + '</strong><small>' + esc(detalle) + '</small></span>' +
       icono('chevron-right', 16) + '</a>';
+  }
+
+  /* Vinculación estable cuenta ↔ jugador: se comparan identificadores, nunca
+     el nombre visible. Auth.usuario.id es el id de autenticación y el perfil
+     de jugador expone user_id; el id interno del jugador se usa para filtrar
+     partidos. Sin coincidencia no se inventa ninguna persona. */
+  function jugadorDeCuenta() {
+    const uid = Auth.usuario && Auth.usuario.id;
+    if (!uid) return null;
+    const perfil = Auth.jugador || null;
+    const lista = GL.ctx.jugadoresGlobales || GL.ctx.jugadores || [];
+    if (perfil && perfil.user_id === uid) {
+      return lista.find(j => j.id === perfil.id) || perfil;
+    }
+    return lista.find(j => j.user_id === uid) || null;
   }
 
   /* El contacto del rival se pide sólo para el próximo partido y por la vía
@@ -349,6 +369,26 @@
     }
 
     const partidos = await GL.partidos({ torneo_id: torneo.id });
+    /* El panel global sigue existiendo, pero la cuenta administradora que
+       también juega necesita sus propias tarjetas. La resolución es por id
+       estable (Auth.usuario.id ↔ jugador.user_id), jamás por nombre. */
+    const yo = jugadorDeCuenta();
+    const miGrupo = yo ? GL.grupoDeJugador(yo.id) : null;
+    const misPartidos = yo
+      ? partidos.filter(p => p.local_id === yo.id || p.visitante_id === yo.id)
+      : [];
+    const mios = misPartidos.map(p => ({
+      p, instante: fechaJornada(jornadaDe(p, miGrupo && miGrupo.id, torneo.id))
+    }));
+    const miProximo = mios
+      .filter(x => x.p.estado === 'pendiente' && x.instante && x.instante.getTime() >= Date.now())
+      .sort((a, b) => a.instante - b.instante)[0] || null;
+    const miUltimo = mios
+      .filter(x => x.p.estado !== 'pendiente')
+      .sort((a, b) => instanteActualizacion(b.p) - instanteActualizacion(a.p))[0] || null;
+    const miContacto = miProximo
+      ? await contactoRival(miProximo.p.local_id === yo.id ? miProximo.p.visitante_id : miProximo.p.local_id)
+      : null;
     const jugadores = GL.ctx.jugadores || [];
     const grupos = GL.ctx.grupos || [];
     const miembros = GL.ctx.miembros || [];
@@ -359,7 +399,9 @@
     const jornadasPendientes = jornadas.filter(j => j.estado !== 'cerrada');
 
     const recientes = jugados.slice().sort((a, b) => instanteActualizacion(b) - instanteActualizacion(a)).slice(0, 5);
-    const proximos = pendientes.map(p => ({ p, instante: fechaJornada(jornadaDe(p)) }))
+    const proximos = pendientes.map(p => ({
+      p, instante: fechaJornada(jornadaDe(p, p.grupo_id, torneo.id))
+    }))
       .filter(x => x.instante && x.instante.getTime() >= Date.now())
       .sort((a, b) => a.instante - b.instante).slice(0, 4);
     const actividad = recientes.length
@@ -380,8 +422,28 @@
       '<div class="ini-kpi"><span class="ini-kpi-ico">' + icono(ico, 18) + '</span>' +
       '<strong>' + esc(valor) + '</strong><small>' + esc(etiqueta) + '</small></div>';
 
+    const tarjetaVacia = (titulo, detalle, ico) =>
+      GL.vacio(titulo, ico, null, detalle);
+    const misPartidosHTML = '<section class="card ini-bloque ini-mis-partidos" aria-labelledby="ini-mis-partidos">' +
+      '<h2 id="ini-mis-partidos" class="ini-titulo">' + icono('user-round', 18) + 'Mis partidos</h2>' +
+      (yo
+        ? '<div class="ini-columnas ini-mis-partidos-grid">' +
+            (miProximo
+              ? tarjetaPartido(miProximo.p, yo, miProximo.instante, true, miContacto)
+              : tarjetaVacia('No tenés un próximo partido con fecha.',
+                  'Las jornadas con fecha programada aparecen acá.', 'calendar-clock')) +
+            (miUltimo
+              ? tarjetaPartido(miUltimo.p, yo, null, false, null)
+              : tarjetaVacia('Todavía no registraste ningún partido jugado.',
+                  'Tus resultados aparecen acá cuando se carguen.', 'history')) +
+          '</div>'
+        : tarjetaVacia('Tu cuenta de administrador no tiene un jugador vinculado.',
+            'La vinculación se resuelve por identificador de cuenta, nunca por nombre visible.',
+            'user-round-plus')) +
+      '</section>';
+
     const listaPartido = (p, conFecha) => {
-      const j = jornadaDe(p);
+      const j = jornadaDe(p, p.grupo_id, torneo.id);
       return '<li>' + icono(conFecha ? 'calendar-days' : 'clock', 14) +
         '<span>J' + Number(p.jornada) + ' · ' + esc(GL.nombreJugador(p.local_id)) +
         ' vs ' + esc(GL.nombreJugador(p.visitante_id)) + '</span>' +
@@ -413,6 +475,8 @@
         kpi(jornadasPendientes.length, 'Jornadas pendientes', 'calendar-days') +
         kpi(jornadas.filter(j => fechaJornada(j)).length, 'Jornadas con fecha', 'calendar-clock') +
       '</section>' +
+
+      misPartidosHTML +
 
       resumenJornada +
 

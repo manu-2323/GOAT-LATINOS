@@ -67,6 +67,10 @@ const GL = {
   _paisesCargados: false,
   _ctxPromise: null,
   _ctxTime: 0,
+  /* Generación de contexto: una carga en vuelo sólo publica GL.ctx si sigue
+     siendo la última solicitada. Un refresh o cambio de sesión la invalida. */
+  _ctxGen: 0,
+  _ctxEnVuelo: false,
   _scripts: {},
   _notificaciones: 0,
 
@@ -980,33 +984,50 @@ const GL = {
 
   async cargarContexto(force) {
     const ahora = Date.now();
-    if (!force && GL._ctxPromise && ahora - GL._ctxTime < 15000) return GL._ctxPromise;
-    GL._ctxTime = ahora;
-    GL._ctxPromise = (async () => {
+    /* Comparte tanto una carga reciente como una que todavía está en vuelo.
+       Sin la segunda condición, dos módulos montados a la vez lanzaban 16
+       consultas idénticas porque _ctxTime aún no se había actualizado. */
+    if (!force && GL._ctxPromise &&
+        (GL._ctxEnVuelo || (GL._ctxTime && ahora - GL._ctxTime < 15000))) {
+      return GL._ctxPromise;
+    }
+    /* Cada carga recibe una generación. Si otra más reciente la reemplaza,
+       sus resultados se descartan en lugar de sobrescribir GL.ctx con datos
+       solicitados antes (respuestas antiguas ganando a las nuevas). */
+    const generacion = ++GL._ctxGen;
+    GL._ctxEnVuelo = true;
+    const promesa = GL._ctxPromise = (async () => {
       const t = GL.ctx.torneo;
       /* FASE 2.3 revocó SELECT de anon sobre grupo_jugadores y sanciones.
          El invitado no debe consultarlas: la pertenencia se derive de clasificacion. */
       const esPublico = !(typeof Auth !== 'undefined' && Auth && Auth.usuario);
       const sinDatos = Promise.resolve({ data: [], error: null });
-      const [torneos, grupos, jugadores, participantesPublicos, participantesAdmin, miembros, jornadas, clasificacion, sanciones] = await Promise.all([
+      /* Una sola lectura de participantes: vista pública para invitados,
+         tabla completa para sesiones autenticadas. Antes se pedían las dos
+         en paralelo y una se descartaba siempre. */
+      const consultaParticipantes = esPublico
+        ? GL.consultar('participantes_publicos')
+        : GL.consultar('torneo_participantes', q => q.order('inscrito_en', { ascending: true }));
+      const [torneos, grupos, jugadores, participantesFuente, miembros, jornadas, clasificacion, sanciones] = await Promise.all([
         GL.consultar('torneos', q => q.eq('estado', 'activo').order('created_at', { ascending: false }).limit(1)),
         GL.consultar('grupos', q => q.order('nombre')),
         GL.esAdmin()
           ? GL.consultar('jugadores', q => q.order('nombre_usuario'))
           : GL.consultar('jugadores_publicos', q => q.order('nombre_usuario')),
-        GL.consultar('participantes_publicos'),
-        esPublico ? sinDatos : GL.consultar('torneo_participantes', q => q.order('inscrito_en', { ascending: true })),
+        consultaParticipantes,
         esPublico ? sinDatos : GL.consultar('grupo_jugadores'),
         GL.consultar('jornadas', q => q.order('numero', { ascending: true })),
         GL.consultar('clasificacion', q => q.order('pts', { ascending: false })),
         esPublico ? sinDatos : GL.consultar('sanciones', q => q.order('created_at', { ascending: false }))
       ]);
+      /* Una carga vieja que resolvió tarde no debe publicar su snapshot. */
+      if (generacion !== GL._ctxGen) return GL.ctx;
       /* FASE 3.12 (ampliación): identificar QUÉ consulta falló. El texto genérico
          que contenía "Supabase" se traducía como "problema de configuración",
          aunque el error real fuera de esquema, RLS o autenticación. */
       const consultasContexto = [
         ['torneos', torneos], ['grupos', grupos], ['jugadores', jugadores],
-        ['participantes', esPublico ? participantesPublicos : participantesAdmin],
+        ['participantes', participantesFuente],
         ['grupo_jugadores/sanciones', miembros], ['jornadas', jornadas],
         ['clasificacion', clasificacion], ['sanciones', sanciones]
       ];
@@ -1024,7 +1045,7 @@ const GL = {
       /* 1.5 — La pertenencia competitiva NO se decide con jugadores.torneo_id.
          Ese campo es un puntero global que gl_crear_torneo reescribe; la fuente
          es torneo_participantes (vista pública para anónimos). */
-      const fuenteParticipantes = esPublico ? participantesPublicos : participantesAdmin;
+      const fuenteParticipantes = participantesFuente;
       let participantes = ((fuenteParticipantes && fuenteParticipantes.data) || [])
         .filter(p => p.torneo_id === tid);
       if (fuenteParticipantes && fuenteParticipantes.error) {
@@ -1091,11 +1112,30 @@ const GL = {
         GL.ctx.jornadas.sort((a, b) => a.numero - b.numero);
       }
       return GL.ctx;
-    })().catch(e => { GL._ctxPromise = null; throw e; });
-    return GL._ctxPromise;
+    })().catch(e => {
+      /* Sólo la promesa vigente puede limpiar el estado; una carga vieja que
+         falla tarde no debe eliminar la promesa de la carga nueva. */
+      if (GL._ctxPromise === promesa) {
+        GL._ctxPromise = null;
+        GL._ctxEnVuelo = false;
+      }
+      throw e;
+    }).then(ctx => {
+      if (GL._ctxPromise === promesa) {
+        GL._ctxEnVuelo = false;
+        if (generacion === GL._ctxGen) GL._ctxTime = Date.now();
+      }
+      return ctx;
+    });
+    return promesa;
   },
 
-  invalidar() { GL._ctxPromise = null; GL._ctxTime = 0; },
+  invalidar() {
+    GL._ctxGen++;
+    GL._ctxPromise = null;
+    GL._ctxTime = 0;
+    GL._ctxEnVuelo = false;
+  },
 
   /* ---------- Accesores ---------- */
   torneo() { return GL.ctx.torneo; },

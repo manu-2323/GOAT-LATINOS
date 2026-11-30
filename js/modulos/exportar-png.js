@@ -623,7 +623,19 @@
     .ea-duelo{font-size:13px;line-height:1.35;overflow-wrap:anywhere}
     .ea-nota-dest{font-size:10px;color:#9299A3;margin-top:6px}
     .ea-jugador{font-size:17px;font-weight:800;overflow-wrap:anywhere}
-    .ea-detalle{margin:14px 40px 0}
+    .ea-podios-seccion{margin:12px 40px 0}
+    .ea-podios-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+    .ea-podio{min-height:112px;padding:10px;border:1px solid #2E353D;border-radius:10px;background:#14171B}
+    .ea-podio h3{font-size:10px;font-weight:800;letter-spacing:.04em;color:#E8C36A;
+      margin-bottom:7px;text-transform:uppercase}
+    .ea-podio-fila{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:6px;align-items:center;
+      padding:3px 0;border-top:1px solid #2E353D}
+    .ea-podio-fila:first-of-type{border-top:0}
+    .ea-podio-puesto{font-size:10px;font-weight:800;color:#9299A3;font-variant-numeric:tabular-nums}
+    .ea-podio-fila.pos-1 .ea-podio-puesto,.ea-podio-fila.pos-1 .ea-podio-valor{color:#E8C36A}
+    .ea-podio-nombre{font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .ea-podio-valor{font-size:11px;font-weight:800;font-variant-numeric:tabular-nums}
+    .ea-detalle{margin:12px 40px 0}
     .ea-tabla{width:100%;border-collapse:collapse;background:#14171B;border:1px solid #2E353D}
     .ea-tabla th,.ea-tabla td{padding:7px 9px;border-bottom:1px solid #2E353D;font-size:11px;text-align:center;
       font-variant-numeric:tabular-nums}
@@ -663,6 +675,25 @@
       '<div class="ea-fila"><span class="ea-num">' + (i + 1) + '</span>' +
         '<span class="ea-nombre">' + textoPlano(j.nombre) + '</span>' +
         '<strong class="ea-valor">' + textoPlano(valorTarjeta(tarjeta, j)) + '</strong></div>').join('');
+  }
+
+  function valorPodioPlano(categoria, jugador) {
+    const n = numeroPlano(jugador[categoria.clave]);
+    const conSigno = categoria.id === 'diferencia' && typeof GL.signo === 'function'
+      ? GL.signo(n) : String(n);
+    return conSigno + (categoria.sufijo || '');
+  }
+
+  function filasPodioPlano(categoria) {
+    if (!categoria.filas || !categoria.filas.length) {
+      return '<div class="ea-sin">Sin datos acumulados</div>';
+    }
+    return categoria.filas.map(j =>
+      '<div class="ea-podio-fila pos-' + numeroPlano(j.posicion) + '">' +
+        '<span class="ea-podio-puesto">' + textoPlano(j.posicion + (j.compartida ? '=' : '')) + '</span>' +
+        '<span class="ea-podio-nombre">' + textoPlano(j.nombre) + '</span>' +
+        '<strong class="ea-podio-valor">' + textoPlano(valorPodioPlano(categoria, j)) + '</strong>' +
+      '</div>').join('');
   }
 
   function htmlPlantillaInformeEstadisticas(informe, opciones) {
@@ -709,6 +740,19 @@
           '<div class="ea-tarjetas">' + (d.tarjetas || []).map(t =>
             '<div class="ea-tarjeta"><h3>' + textoPlano(t.titulo) + '</h3>' +
               filasPlano(t) + '</div>').join('') + '</div>' +
+        '</section>' +
+        '<section class="ea-seccion ea-podios-seccion">' +
+          '<div class="ea-seccion-titulo"><strong>PODIOS ACUMULADOS — GRUPO ' +
+            textoPlano(letra) + '</strong>' +
+            '<span>Acumulado de la temporada · distinto del informe de jornada</span></div>' +
+          '<div class="ea-podios-grid">' +
+            (((d.podios && d.podios.categorias) || []).length
+              ? d.podios.categorias.map(c =>
+                  '<div class="ea-podio"><h3>' + textoPlano(c.titulo) + '</h3>' +
+                    filasPodioPlano(c) + '</div>').join('')
+              : '<div class="ea-podio"><h3>Sin podios acumulados</h3>' +
+                '<div class="ea-sin">Todavía no hay resultados reales del grupo.</div></div>') +
+          '</div>' +
         '</section>' +
         '<section class="ea-seccion ea-destacados">' +
           '<div class="ea-dest"><h3>PARTIDO DESTACADO</h3>' +
@@ -847,7 +891,8 @@
     exportarInformeEstadisticas,
     _htmlInforme: htmlPlantillaInformeEstadisticas,
     _nombreSeguro: nombreSeguro,
-    _paisPlano: paisPlano
+    _paisPlano: paisPlano,
+    _filasPodioPlano: filasPodioPlano
   };
   GL.exportarPNG         = exportar;
   GL.exportarTabla       = exportarTabla;

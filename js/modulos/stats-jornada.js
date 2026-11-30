@@ -57,6 +57,10 @@
           estadoJornada: filaJornada ? filaJornada.estado : 'sin_programar'
         };
         const informe = EST.calcularInformeJornada(partidos, opciones);
+        const podios = EST.calcularPodiosAcumulados(partidos, Object.assign({}, opciones, {
+          nombreGrupo: (GL.grupo(Mod.grupoId) || {}).nombre || null
+        }));
+        informe.podios = podios;
         const historial = EST.calcularHistorialJornadas(partidos, opciones);
         const tabla = EST.posicionesCompartidas((GL.clasificacion(Mod.grupoId) || []).map(c =>
           Object.assign({}, c, { nombre_usuario: c.nombre_usuario || GL.nombreJugador(c.jugador_id) })));
@@ -146,6 +150,7 @@
 
       htmlResumen(informe, letra, tabla) +
       htmlTarjetas(informe) +
+      htmlPodios(informe.podios, letra) +
       htmlDestacados(informe, letra) +
       htmlDetalle(informe, letra) +
       htmlTabla(tabla, letra) +
@@ -215,6 +220,45 @@
     const valor = numero(j[tarjeta.clave]);
     const textoValor = tarjeta.id === 'diferencia' ? GL.signo(valor) : String(valor);
     return textoValor + (tarjeta.sufijo || '');
+  }
+
+  /* Podios acumulados: se calculan con todas las jornadas válidas del grupo.
+     El título distingue este bloque del informe de la jornada seleccionada. */
+  function htmlPodios(podios, letra) {
+    const nombre = (podios && podios.nombreGrupo) ? String(podios.nombreGrupo) : ('Grupo ' + letra);
+    const rotulo = /^grupo\b/i.test(nombre) ? nombre.toUpperCase() : ('GRUPO ' + nombre.toUpperCase());
+    const categorias = (podios && podios.categorias) || [];
+    const ultima = podios && podios.jornadas && podios.jornadas.length
+      ? podios.jornadas[podios.jornadas.length - 1] : null;
+    return '<section class="ea-card ea-podios" aria-labelledby="ea-podios-titulo">' +
+      '<div class="ea-card-cab"><h3 id="ea-podios-titulo">' + icono('crown', 17) +
+        'PODIOS ACUMULADOS — ' + esc(rotulo) + '</h3>' +
+        '<span>' + (ultima ? 'Acumulado hasta J' + ultima : 'Sin jornadas con resultado') +
+          ' · distinto del informe de jornada</span></div>' +
+      (categorias.length
+        ? '<div class="ea-podios-grid">' + categorias.map(c =>
+            '<article class="ea-podio"><h4>' + icono('award', 14) + esc(c.titulo) + '</h4>' +
+            (c.filas.length
+              ? '<ol class="ea-podio-lista">' + c.filas.map(j =>
+                  '<li class="ea-podio-fila pos-' + j.posicion + '">' +
+                    '<span class="ea-podio-puesto">' + j.posicion + (j.compartida ? '=' : '') + '</span>' +
+                    '<span class="ea-podio-nombre">' + esc(j.nombre) +
+                      '<small>' + esc(c.nota) + '</small></span>' +
+                    '<strong>' + esc(valorPodio(c, j)) + '</strong>' +
+                  '</li>').join('') + '</ol>'
+              : '<p class="ea-vacio">Sin datos acumulados todavía.</p>') +
+            '</article>').join('') + '</div>'
+        : GL.vacio('No hay podios acumulados para este grupo.', 'trophy', null,
+            'Los podios aparecen cuando se registran resultados reales.')) +
+      '<p class="ea-nota">Los empates comparten puesto y se muestran todos, aunque superen los tres primeros lugares. ' +
+        'Las resoluciones administrativas no generan goles reales ni vallas.</p>' +
+    '</section>';
+  }
+
+  function valorPodio(categoria, jugador) {
+    const valor = numero(jugador[categoria.clave]);
+    const textoValor = categoria.id === 'diferencia' ? GL.signo(valor) : String(valor);
+    return textoValor + (categoria.sufijo || '');
   }
 
   function htmlDestacados(informe, letra) {
@@ -333,6 +377,9 @@
     return Number.isFinite(n) ? n : 0;
   }
   /* Superficie de prueba: mismas funciones puras que usa la vista. */
-  Mod._interno = { nombreArchivo, htmlPagina, htmlTarjetas, htmlResumen, htmlHistorial, codigoPais };
+  Mod._interno = {
+    nombreArchivo, htmlPagina, htmlTarjetas, htmlResumen, htmlPodios,
+    htmlHistorial, codigoPais, valorPodio
+  };
   Modulos['stats-jornada'] = Mod;
 })();
