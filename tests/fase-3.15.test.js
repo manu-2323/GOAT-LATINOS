@@ -136,8 +136,15 @@ describe('FASE 3.15 — validación estricta del marcador', () => {
 
   it('expone solo los estados que acepta la RPC desplegada', () => {
     const Mod = cargarModulo(crearGL(), crearSB());
-    expect(Mod.estadosGuardables).toEqual(['jugado', 'walkover_local', 'walkover_visitante', 'doble_ausencia']);
-    expect(codigoResultados).toContain('ESTADOS_GUARDABLES.includes(estado)');
+    expect(Mod.estadosGuardables).toEqual(['jugado', 'pendiente', 'walkover_local', 'walkover_visitante', 'doble_ausencia']);
+    expect(Mod.estadosGuardables).toContain('pendiente');
+    expect(codigoResultados).toContain("ESTADOS_GUARDABLES.includes(estado)");
+  });
+
+  it('trata pendiente como no jugado y no como marcador 0-0', () => {
+    const Mod = cargarModulo(crearGL(), crearSB());
+    expect(Mod.validarMarcador('5', '9', 'pendiente')).toMatchObject({ golesLocal: 0, golesVisita: 0, estado: 'pendiente' });
+    expect(Mod.validarStats(crearPanel({ stats: { tiros_local: 4, tiros_puerta_local: 2, posesion_local: 55, posesion_visitante: 45 } }), 'pendiente')).toBeNull();
   });
 });
 

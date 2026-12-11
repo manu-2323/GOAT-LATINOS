@@ -112,9 +112,13 @@ describe('FASE 3.16 — auditoría de Administración', () => {
     expect(codigoAdmin).toContain('GL.dialogo({');
   });
 
-  it('el cierre de jornada no descarta el modal antes de que la RPC responda', () => {
-    const bloque = codigoAdmin.slice(codigoAdmin.indexOf("fondo.querySelector('#cj-ok')"));
-    expect(bloque.indexOf('await cerrarConFuncion')).toBeLessThan(bloque.indexOf('cerrar();'));
+  it('el cierre de jornada se bloquea si hay pendientes y no confirma éxito antes de la RPC', () => {
+    // Opción A: no se permite cerrar con pendientes (sin modal de auto-resolución).
+    expect(codigoAdmin).toContain("No se puede cerrar la jornada");
+    expect(codigoAdmin).toContain("partido(s) pendiente(s)");
+    expect(codigoAdmin).not.toContain("data-res=");
+    expect(codigoAdmin).not.toContain("#cj-ok");
+    // La confirmación de cierre real sigue validando respuesta RPC antes de notificar éxito.
     expect(codigoAdmin).toContain("if (!Mod.grupoJornadas)");
     expect(codigoAdmin).toContain('opciones.onError');
     expect(codigoAdmin).toContain("if (!data || typeof data !== 'object' || data.ok === false)");

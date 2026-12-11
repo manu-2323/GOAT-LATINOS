@@ -8,8 +8,10 @@
     titulo: 'Estadísticas',
     grupoId: null,
     jornada: null,
+    vista: 'jornada',
     _ultimoInforme: null,
     _ultimoNombre: null,
+    _ultimoTexto: '',
 
     async render(el) {
       el.innerHTML = GL.skeleton(8);
@@ -61,6 +63,13 @@
           nombreGrupo: (GL.grupo(Mod.grupoId) || {}).nombre || null
         }));
         informe.podios = podios;
+        const acumulado = EST.calcularResumenAcumulado(partidos, Object.assign({}, opciones, { jornada: null }));
+        const proyeccion = EST.calcularProyeccionEliminatorias(partidos, {
+          torneoId: torneo.id,
+          grupos,
+          jornadas: GL.ctx.jornadas || [],
+          totalJornadas: total
+        });
         const historial = EST.calcularHistorialJornadas(partidos, opciones);
         const tabla = EST.posicionesCompartidas((GL.clasificacion(Mod.grupoId) || []).map(c =>
           Object.assign({}, c, { nombre_usuario: c.nombre_usuario || GL.nombreJugador(c.jugador_id) })));
@@ -70,16 +79,24 @@
         informe.torneoNombre = torneo.nombre || CONFIG.NOMBRE_LIGA;
         Mod._ultimoInforme = informe;
         Mod._ultimoNombre = nombreArchivo(torneo, GL.grupo(Mod.grupoId), Mod.jornada);
+        Mod._ultimoTexto = Mod.vista === 'acumulado'
+          ? textoAcumulado(informe, acumulado, tabla)
+          : Mod.vista === 'proyeccion'
+            ? textoProyeccion(proyeccion, torneo)
+            : textoJornada(informe, tabla);
 
         el.innerHTML = htmlPagina({
           torneo,
           grupos,
           total,
           informe,
+          acumulado,
+          proyeccion,
           historial,
           tabla,
           grupo: GL.grupo(Mod.grupoId),
-          ultimaCerrada
+          ultimaCerrada,
+          vista: Mod.vista
         });
 
         el.querySelectorAll('[data-grupo]').forEach(boton => boton.addEventListener('click', () => {
@@ -89,11 +106,17 @@
         }));
         el.querySelectorAll('[data-jornada]').forEach(boton => boton.addEventListener('click', () => {
           Mod.jornada = Number(boton.dataset.jornada);
+          Mod.vista = 'jornada';
+          Mod.render(el);
+        }));
+        el.querySelectorAll('[data-vista]').forEach(boton => boton.addEventListener('click', () => {
+          Mod.vista = boton.dataset.vista;
           Mod.render(el);
         }));
         const botonExportar = el.querySelector('[data-export]');
         if (botonExportar) botonExportar.addEventListener('click', () =>
           GL.exportarInformeEstadisticas(Mod._ultimoInforme, Mod._ultimoNombre));
+        enlazarCopias(el);
       } catch (e) {
         console.error(e);
         el.innerHTML = GL.error(GL.mensaje(e, 'cargar', 'las estadísticas'), null,
@@ -110,52 +133,254 @@
     return base.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
   }
 
+  function copiarTexto(texto, boton) {
+    const original = boton ? boton.innerHTML : '';
+    const ok = () => { if (boton) { boton.innerHTML = icono('check', 14) + 'Copiado'; setTimeout(() => { boton.innerHTML = original; iniciarIconos(); }, 1200); } GL.notificar('Texto copiado.', 'exito', 'copy'); };
+    const fallo = () => GL.notificar('No se pudo copiar el texto.', 'error');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(texto).then(ok).catch(fallo);
+    } else {
+      const ta = document.createElement('textarea'); ta.value = texto; ta.style.position='fixed'; ta.style.opacity='0'; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); ok(); } catch(e) { fallo(); } ta.remove();
+    }
+  }
+
+  function enlazarCopias(el) {
+    el.querySelectorAll('[data-copiar-seccion]').forEach(b => b.addEventListener('click', () => {
+      const id = b.dataset.copiarSeccion;
+      const area = el.querySelector('[data-texto-seccion="' + id + '"]');
+      const nota = el.querySelector('[data-nota-seccion="' + id + '"]');
+      const base = area ? area.value : '';
+      const extra = nota && nota.value.trim() ? ('\n\n*Nota:* ' + nota.value.trim()) : '';
+      copiarTexto(base + extra, b);
+    }));
+  }
+
+  function linea(k, v) { return '*' + k + ':* ' + v; }
+  function fmtPct(n) { return Number.isFinite(Number(n)) ? (Math.round(Number(n) * 10) / 10) + '%' : '0%'; }
+  function fmtNum(n, dec) { const x = Number(n); return Number.isFinite(x) ? x.toFixed(dec == null ? 1 : dec).replace(/\.0$/, '') : '0'; }
+
+  function textoJornada(informe, tabla) {
+    const r = informe.resumen || {};
+    const letra = informe.grupoLetra || 'A';
+    const partido = informe.partidoDestacado;
+    const jugador = informe.jugadorDestacado;
+    const lider = (tabla || [])[0];
+    const lineas = [
+      ' *INFORME DE JORNADA - GOATS LATINOS*',
+      linea('Grupo', letra),
+      linea('Jornada', informe.jornada),
+      linea('Estado', (informe.estadoJornada || 'sin datos').replace('_', ' ')),
+      '',
+      linea('Partidos válidos', r.partidos || 0),
+      linea('Partidos jugados (reales)', r.partidosReales || 0),
+      linea('Resoluciones administrativas', r.partidosAdministrativos || 0),
+      linea('Pendientes (no computan)', r.pendientes || 0),
+      linea('Goles reales', r.golesReales || 0),
+      linea('Goles reglamentarios', r.golesReglamentarios || 0),
+      linea('Porterías en 0', r.vallas || 0)
+    ];
+    if (lider) lineas.push(linea('Líder actual (tabla)', (lider.nombre_usuario || GL.nombreJugador(lider.jugador_id)) + ' (' + numero(lider.pts) + ' pts, DG ' + GL.signo(lider.dif) + ')'));
+    lineas.push('');
+    lineas.push('*Partido destacado*');
+    lineas.push(partido ? ('• ' + partido.local + ' ' + partido.marcador + ' ' + partido.visitante + ' (' + partido.goles + ' goles reales)') : '• Sin partido destacado (sin partidos jugados reales).');
+    lineas.push('*Jugador destacado*');
+    lineas.push(jugador ? ('• ' + jugador.nombre + ' — ' + jugador.gf + ' goles, ' + jugador.vallas + ' vallas (MVP)') : '• Sin jugador destacado.');
+    lineas.push('');
+    lineas.push('_Datos calculados desde resultados reales/registrados. Pendientes no cuentan._');
+    return lineas.join('\n');
+  }
+
+  function textoAcumulado(informe, acumulado, tabla) {
+    const t = acumulado.totales || {};
+    const lider = (tabla || [])[0];
+    const lineas = [
+      ' *ESTADÍSTICAS ACUMULADAS - GOATS LATINOS*',
+      linea('Grupo', informe.grupoLetra || 'A'),
+      linea('Corte', (informe.podios && informe.podios.jornadas && informe.podios.jornadas.length) ? ('hasta J' + informe.podios.jornadas[informe.podios.jornadas.length - 1]) : 'sin jornadas cerradas'),
+      '',
+      linea('Partidos registrados', t.partidos || 0),
+      linea('Partidos reales jugados', t.partidosReales || 0),
+      linea('Goles reales', t.golesReales || 0),
+      linea('Promedio goles por equipo/partido real', fmtNum(t.promedioGolesPorPartidoReal, 2)),
+      linea('Pendientes (excluidos)', t.pendientes || 0)
+    ];
+    if (lider) lineas.push(linea('Líder tabla', (lider.nombre_usuario || GL.nombreJugador(lider.jugador_id)) + ' — ' + numero(lider.pts) + ' pts, DG ' + GL.signo(lider.dif)));
+    if (acumulado.mejorEfectividad) lineas.push(linea('Mejor efectividad', acumulado.mejorEfectividad.nombre + ' (' + acumulado.mejorEfectividad.efectividad + '%)'));
+    if (acumulado.mejorAtaque) lineas.push(linea('Mejor ataque real', acumulado.mejorAtaque.nombre + ' (' + numero(acumulado.mejorAtaque.gf) + ' GF)'));
+    if (acumulado.menosVencida) lineas.push(linea('Menos vencida (reglamentario)', acumulado.menosVencida.nombre + ' (' + numero(acumulado.menosVencida.gcReglamentario) + ' GC)'));
+    if (acumulado.mejorRacha) lineas.push(linea('Mejor racha de victorias', acumulado.mejorRacha.nombre + ' (' + numero(acumulado.mejorRacha.mejorRacha) + ')'));
+    if (acumulado.goleadas && acumulado.goleadas.length) {
+      lineas.push('');
+      lineas.push('*Goleadas destacadas*');
+      acumulado.goleadas.slice(0,3).forEach(g => lineas.push('• J' + g.jornada + ': ' + g.local + ' ' + g.marcador + ' ' + g.visitante + ' (dif ' + g.diff + ')'));
+    }
+    lineas.push('');
+    lineas.push('_Acumulado calculado desde datos reales. Pendientes/administrativos no suman como gol real jugado._');
+    return lineas.join('\n');
+  }
+
+  function textoProyeccion(proyeccion, torneo) {
+    const lineas = [
+      ' *PROYECCIÓN DE ELIMINATORIAS - GOATS LATINOS*',
+      linea('Torneo', (torneo && torneo.nombre) || 'GOATS LATINOS'),
+      linea('Estado', proyeccion.faseRegularCompleta ? 'Clasificación matemática confirmada' : 'Proyección (no confirmada)'),
+      ''
+    ];
+    (proyeccion.clasificados || []).forEach(g => {
+      lineas.push('*Grupo ' + g.grupo + '*');
+      g.top6.forEach((f, i) => lineas.push((i+1) + '. ' + (f.nombre || GL.nombreJugador(f.jugador_id)) + ' — ' + numero(f.pts) + ' pts (DG ' + GL.signo(f.dif) + ')'));
+      if (!g.top6.length) lineas.push('• Sin datos suficientes.');
+      lineas.push('');
+    });
+    lineas.push('*Cruces proyectados (si termina así)*');
+    if (proyeccion.cruces && proyeccion.cruces.length) {
+      proyeccion.cruces.forEach(c => lineas.push('• ' + c.fase + ': ' + c.localNombre + ' vs ' + c.visitanteNombre));
+    } else {
+      lineas.push('• Aún no hay suficientes clasificados para proyectar cruces.');
+    }
+    lineas.push('');
+    lineas.push('*Reglas (resumen)*');
+    (proyeccion.reglas || []).forEach(r => lineas.push('• ' + r));
+    lineas.push('');
+    lineas.push('_' + (proyeccion.nota || '') + '_');
+    return lineas.join('\n');
+  }
+
   /* ---------- Encabezado y selector ---------- */
   function htmlPagina(datos) {
-    const { informe, grupo, grupos, total, tabla, historial } = datos;
+    const { informe, grupo, grupos, total, tabla, historial, vista, acumulado, proyeccion } = datos;
     const letra = GL.letraGrupo(grupo);
     const estado = informe.estadoJornada || 'sin_programar';
     const etiquetaEstado = estado === 'cerrada' ? 'Cerrada'
       : estado === 'abierta' ? 'Abierta' : 'Sin programar';
     const claseEstado = estado === 'cerrada' ? 'green' : estado === 'abierta' ? 'gold' : 'neutral';
 
-    return '<div class="ea-pantalla">' +
-      '<div class="seccion-head ea-cabecera">' +
-        '<div class="seccion-titulo">' +
-          '<h2>Estadísticas de la jornada</h2>' +
-          '<p>Grupo ' + esc(letra) + ' · Jornada ' + informe.jornada +
-            ' · Datos calculados desde resultados reales y resoluciones registradas</p>' +
-        '</div>' +
-        '<div class="seccion-acciones">' +
-          '<button type="button" class="btn ea-boton-exportar" data-export>' +
-            icono('image-down', 16) + 'EXPORTAR INFORME PNG' +
-          '</button>' +
-        '</div>' +
-      '</div>' +
+    const tabsVista = [
+      ['jornada', 'Informe de jornada', 'file-text'],
+      ['acumulado', 'Acumuladas', 'chart-column'],
+      ['proyeccion', 'Proyeccion eliminatorias', 'git-branch']
+    ].map(([id, label, ico]) =>
+      '<button type="button" class="tab' + (vista === id ? ' activo' : '') + '" data-vista="' + id + '" aria-pressed="' + (vista === id) + '">' + icono(ico, 14) + label + '</button>'
+    ).join('');
 
-      '<div class="tabs ea-tabs" role="tablist" aria-label="Grupos">' + grupos.map(g =>
-        '<button type="button" class="tab' + (g.id === Mod.grupoId ? ' activo' : '') +
-          '" data-grupo="' + esc(g.id) + '" aria-pressed="' + (g.id === Mod.grupoId) + '">' +
-          'Grupo ' + esc(GL.letraGrupo(g)) + '</button>').join('') + '</div>' +
-
-      '<div class="ea-barra-jornada">' +
-        '<div class="ea-jornadas" role="group" aria-label="Jornadas">' +
-          Array.from({ length: total }, (_, i) => i + 1).map(n =>
-            '<button type="button" class="ea-jornada' + (n === Mod.jornada ? ' activo' : '') +
-              '" data-jornada="' + n + '" aria-pressed="' + (n === Mod.jornada) + '">J' + n + '</button>'
-          ).join('') +
-        '</div>' +
-        GL.badge(etiquetaEstado, claseEstado, 'circle-dot') +
-      '</div>' +
-
-      htmlResumen(informe, letra, tabla) +
+    const bloqueJornada = htmlResumen(informe, letra, tabla) +
       htmlTarjetas(informe) +
       htmlPodios(informe.podios, letra) +
       htmlDestacados(informe, letra) +
       htmlDetalle(informe, letra) +
       htmlTabla(tabla, letra) +
       htmlHistorial(historial, letra, datos.ultimaCerrada) +
+      htmlTextoExportable('Informe de jornada (WhatsApp)', textoJornada(informe, tabla), 'jornada', 'Resumen listo para copiar. Puedes editar solo la nota explicativa antes de copiar.');
+
+    const bloqueAcumulado = htmlAcumulado(informe, acumulado, tabla) +
+      htmlPodios(informe.podios, letra) +
+      htmlTextoExportable('Informe acumulado (WhatsApp)', textoAcumulado(informe, acumulado, tabla), 'acumulado', 'Texto acumulado basado en datos reales. La nota es editable.');
+
+    const bloqueProyeccion = htmlProyeccion(proyeccion) +
+      htmlTextoExportable('Proyeccion de eliminatorias (WhatsApp)', textoProyeccion(proyeccion, datos.torneo), 'proyeccion', 'Proyeccion informativa. La nota es editable; los datos no.');
+
+    return '<div class="ea-pantalla">' +
+      '<div class="seccion-head ea-cabecera">' +
+        '<div class="seccion-titulo">' +
+          '<h2>Centro de informes y estadisticas</h2>' +
+          '<p>Grupo ' + esc(letra) + ' - Jornada ' + informe.jornada +
+            ' - Datos reales calculados desde resultados, tabla y jornadas.</p>' +
+        '</div>' +
+        '<div class="seccion-acciones">' +
+          (vista === 'jornada'
+            ? '<button type="button" class="btn ea-boton-exportar" data-export>' + icono('image-down', 16) + 'EXPORTAR INFORME PNG</button>'
+            : '<span class="muted" style="font-size:12px">La exportacion PNG conserva el informe de jornada.</span>') +
+        '</div>' +
+      '</div>' +
+
+      '<div class="tabs ea-tabs" role="tablist" aria-label="Vistas">' + tabsVista + '</div>' +
+      '<div class="tabs ea-tabs" role="tablist" aria-label="Grupos">' + grupos.map(g =>
+        '<button type="button" class="tab' + (g.id === Mod.grupoId ? ' activo' : '') +
+          '" data-grupo="' + esc(g.id) + '" aria-pressed="' + (g.id === Mod.grupoId) + '">' +
+          'Grupo ' + esc(GL.letraGrupo(g)) + '</button>').join('') + '</div>' +
+
+      (vista === 'jornada'
+        ? '<div class="ea-barra-jornada">' +
+            '<div class="ea-jornadas" role="group" aria-label="Jornadas">' +
+              Array.from({ length: total }, (_, i) => i + 1).map(n =>
+                '<button type="button" class="ea-jornada' + (n === Mod.jornada ? ' activo' : '') +
+                  '" data-jornada="' + n + '" aria-pressed="' + (n === Mod.jornada) + '">J' + n + '</button>'
+              ).join('') +
+            '</div>' +
+            GL.badge(etiquetaEstado, claseEstado, 'circle-dot') +
+          '</div>'
+        : '<div class="ea-barra-jornada"><span class="muted">Vista basada en datos reales actuales del grupo/torneo.</span>' + GL.badge(proyeccion && proyeccion.faseRegularCompleta ? 'Fase regular cerrada' : 'Proyeccion', proyeccion && proyeccion.faseRegularCompleta ? 'green' : 'gold', 'shield-check') + '</div>') +
+
+      (vista === 'acumulado' ? bloqueAcumulado : vista === 'proyeccion' ? bloqueProyeccion : bloqueJornada) +
     '</div>';
+  }
+
+  function htmlTextoExportable(titulo, texto, id, ayuda) {
+    return '<section class="ea-card ea-texto-exportable" aria-labelledby="ea-txt-' + esc(id) + '">' +
+      '<div class="ea-card-cab"><h3 id="ea-txt-' + esc(id) + '">' + icono('copy', 17) + esc(titulo) + '</h3>' +
+        '<button type="button" class="btn sec sm" data-copiar-seccion="' + esc(id) + '">' + icono('copy', 14) + 'Copiar texto</button></div>' +
+      '<p class="ea-nota">' + esc(ayuda || '') + '</p>' +
+      '<label class="ea-nota-editable"><span>Nota explicativa (editable, no afecta calculos)</span>' +
+        '<textarea class="input ea-textarea" data-nota-seccion="' + esc(id) + '" rows="2">Datos calculados desde resultados reales registrados.</textarea></label>' +
+      '<label class="ea-nota-editable"><span>Texto para compartir</span>' +
+        '<textarea class="input ea-textarea" data-texto-seccion="' + esc(id) + '" rows="10" readonly>' + esc(texto) + '</textarea></label>' +
+    '</section>';
+  }
+
+  function htmlAcumulado(informe, acumulado, tabla) {
+    const a = acumulado || { totales: {}, jugadores: [], goleadas: [] };
+    const t = a.totales || {};
+    const lider = (tabla || [])[0] || null;
+    const tarjetas = [
+      ['hash', t.partidos || 0, 'Partidos registrados'],
+      ['swords', t.partidosReales || 0, 'Partidos reales jugados'],
+      ['goal', t.golesReales || 0, 'Goles reales'],
+      ['clock', t.pendientes || 0, 'Pendientes excluidos']
+    ];
+    const filasTop = (a.jugadores || []).slice(0, 8);
+    return '<section class="ea-card" aria-labelledby="ea-acum-titulo">' +
+      '<div class="ea-card-cab"><h3 id="ea-acum-titulo">' + icono('chart-column', 17) + 'Estadisticas acumuladas — Grupo ' + esc(informe.grupoLetra) + '</h3>' +
+        '<span>' + (lider ? 'Lider: ' + esc(lider.nombre_usuario || GL.nombreJugador(lider.jugador_id)) : 'Sin lider') + '</span></div>' +
+      '<div class="ea-kpis">' + tarjetas.map(([ico, valor, etiqueta]) =>
+        '<div class="ea-kpi"><span class="ea-kpi-ico">' + icono(ico, 17) + '</span><strong>' + esc(valor) + '</strong><small>' + esc(etiqueta) + '</small></div>').join('') + '</div>' +
+      '<div class="ea-grid" style="margin-top:12px">' +
+        cardLista('Mejor efectividad', 'percent', a.mejorEfectividad ? [a.mejorEfectividad.nombre + ' — ' + a.mejorEfectividad.efectividad + '% (' + a.mejorEfectividad.pg + 'G ' + a.mejorEfectividad.pe + 'E ' + a.mejorEfectividad.pp + 'P)'] : ['Sin datos.']) +
+        cardLista('Mejor ataque real', 'flame', a.mejorAtaque ? [a.mejorAtaque.nombre + ' — ' + numero(a.mejorAtaque.gf) + ' goles reales'] : ['Sin datos.']) +
+        cardLista('Menos vencida', 'shield', a.menosVencida ? [a.menosVencida.nombre + ' — ' + numero(a.menosVencida.gcReglamentario) + ' GC reglamentarios'] : ['Sin datos.']) +
+        cardLista('Mejor racha', 'zap', a.mejorRacha ? [a.mejorRacha.nombre + ' — ' + numero(a.mejorRacha.mejorRacha) + ' victorias seguidas'] : ['Sin datos.']) +
+      '</div>' +
+      '<div class="ea-card" style="margin-top:12px"><div class="ea-card-cab"><h3>' + icono('trophy', 17) + 'Top acumulado (tabla real)</h3></div>' +
+        (filasTop.length ? '<div class="ea-tabla-wrap"><table class="ea-tabla"><thead><tr><th>#</th><th class="izq">Jugador</th><th>PJ</th><th>PTS</th><th>DG</th><th>GF</th><th>GC</th><th>Efec.</th></tr></thead><tbody>' +
+          filasTop.map((j, i) => '<tr><td>' + (i+1) + '</td><td class="izq">' + esc(j.nombre) + '</td><td>' + numero(j.pj) + '</td><td>' + numero(j.pts) + '</td><td>' + esc(GL.signo(j.difReglamentario)) + '</td><td>' + numero(j.gf) + '</td><td>' + numero(j.gcReglamentario) + '</td><td>' + numero(j.efectividad) + '%</td></tr>').join('') +
+        '</tbody></table></div>' : GL.vacio('Sin datos acumulados.', 'bar-chart-3', null)) +
+      '</div>' +
+      '<div class="ea-card" style="margin-top:12px"><div class="ea-card-cab"><h3>' + icono('sparkles', 17) + 'Goleadas / partidos destacados acumulados</h3></div>' +
+        ((a.goleadas && a.goleadas.length) ? '<ul class="ea-lista">' + a.goleadas.map(g => '<li class="ea-fila" style="grid-template-columns:48px minmax(0,1fr) auto"><span class="ea-puesto">J' + g.jornada + '</span><span class="ea-fila-nombre">' + esc(g.local + ' ' + g.marcador + ' ' + g.visitante) + '<small>Diferencia ' + g.diff + '</small></span><strong>' + g.diff + '</strong></li>').join('') + '</ul>' : '<p class="ea-vacio">Sin goleadas registradas.</p>') +
+      '</div>' +
+    '</section>';
+  }
+
+  function cardLista(titulo, ico, items) {
+    return '<article class="ea-card ea-metrica"><div class="ea-card-cab"><h3>' + icono(ico, 17) + esc(titulo) + '</h3></div><ul class="ea-lista">' +
+      (items || []).map(t => '<li class="ea-fila" style="grid-template-columns:1fr"><span class="ea-fila-nombre">' + esc(t) + '</span></li>').join('') + '</ul></article>';
+  }
+
+  function htmlProyeccion(proyeccion) {
+    const p = proyeccion || { clasificados: [], cruces: [], reglas: [] };
+    return '<section class="ea-card" aria-labelledby="ea-proy-titulo">' +
+      '<div class="ea-card-cab"><h3 id="ea-proy-titulo">' + icono('git-branch', 17) + 'Proyeccion de eliminatorias</h3>' +
+        GL.badge(p.faseRegularCompleta ? 'Clasificacion matematica confirmada' : 'Proyeccion basada en tabla actual', p.faseRegularCompleta ? 'green' : 'gold', p.faseRegularCompleta ? 'badge-check' : 'clock') + '</div>' +
+      '<p class="ea-nota">' + esc(p.nota || '') + '</p>' +
+      '<div class="ea-grid" style="margin-top:12px">' + (p.clasificados || []).map(g =>
+        '<article class="ea-card ea-metrica"><div class="ea-card-cab"><h3>' + icono('users', 17) + 'Grupo ' + esc(g.grupo) + ' — Top 6</h3></div>' +
+          (g.top6 && g.top6.length ? '<ul class="ea-lista">' + g.top6.map((f,i) => '<li class="ea-fila"><span class="ea-puesto">' + (i+1) + '</span><span class="ea-avatar">' + esc(GL.iniciales(f.nombre || GL.nombreJugador(f.jugador_id))) + '</span><span class="ea-fila-nombre">' + esc(f.nombre || GL.nombreJugador(f.jugador_id)) + '<small>PTS ' + numero(f.pts) + ' · DG ' + esc(GL.signo(f.dif)) + '</small></span><strong>' + numero(f.pts) + '</strong></li>').join('') + '</ul>' : '<p class="ea-vacio">Sin datos suficientes.</p>') +
+        '</article>').join('') + '</div>' +
+      '<div class="ea-card" style="margin-top:12px"><div class="ea-card-cab"><h3>' + icono('swords', 17) + 'Cruces proyectados</h3></div>' +
+        ((p.cruces && p.cruces.length) ? '<ul class="ea-lista">' + p.cruces.map(c => '<li class="ea-fila" style="grid-template-columns:1fr auto"><span class="ea-fila-nombre">' + esc(c.fase) + '<small>' + esc(c.regla || '') + '</small></span><strong>' + esc(c.localNombre + ' vs ' + c.visitanteNombre) + '</strong></li>').join('') + '</ul>' : '<p class="ea-vacio">Aun no hay suficientes clasificados para proyectar cruces.</p>') +
+      '</div>' +
+      '<div class="ea-card" style="margin-top:12px"><div class="ea-card-cab"><h3>' + icono('scale', 17) + 'Reglas / formato</h3></div><ul class="ea-lista">' + (p.reglas || []).map(r => '<li class="ea-fila" style="grid-template-columns:1fr"><span class="ea-fila-nombre">' + esc(r) + '</span></li>').join('') + '</ul></div>' +
+    '</section>';
   }
 
   function htmlResumen(informe, letra, tabla) {
@@ -377,6 +602,7 @@
     const n = Number(valor);
     return Number.isFinite(n) ? n : 0;
   }
+
   /* Superficie de prueba: mismas funciones puras que usa la vista. */
   Mod._interno = {
     nombreArchivo, htmlPagina, htmlTarjetas, htmlResumen, htmlPodios,

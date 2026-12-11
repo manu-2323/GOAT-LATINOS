@@ -4216,23 +4216,6 @@
     return elegido;
   }
 
-  // Genera el resumen de confirmación antes de ejecutar el cierre
-  function resumenCierre(pendientes, fondo) {
-    const conteo = { walkover_local: 0, walkover_visitante: 0, doble_ausencia: 0, expulsion: 0 };
-    pendientes.forEach(p => {
-      const local_exp  = GL.esExpulsado(GL.jugador(p.local_id));
-      const visita_exp = GL.esExpulsado(GL.jugador(p.visitante_id));
-      if (local_exp || visita_exp) { conteo.expulsion++; return; }
-      const val = fondo ? (fondo.querySelector('[data-res="' + p.id + '"]') || {}).value || 'doble_ausencia' : 'doble_ausencia';
-      conteo[val] = (conteo[val] || 0) + 1;
-    });
-    const lineas = [];
-    if (conteo.walkover_local)     lineas.push(conteo.walkover_local     + ' victoria administrativa (local gana)');
-    if (conteo.walkover_visitante) lineas.push(conteo.walkover_visitante + ' victoria administrativa (visita gana)');
-    if (conteo.doble_ausencia)     lineas.push(conteo.doble_ausencia     + ' doble ausencia (0-0)');
-    if (conteo.expulsion)          lineas.push(conteo.expulsion          + ' partido con jugador expulsado');
-    return lineas;
-  }
 
   function modalCerrarJornada(n, root) {
     const pendientes = Mod.partidosCache.filter(p =>
@@ -4240,67 +4223,21 @@
 
     if (!pendientes.length) { cerrarConFuncion(n, [], root); return; }
 
-    const m = GL.abrirModal({
-      titulo: 'Cerrar jornada ' + n,
+    // Opción A (seguridad): no cerrar automáticamente con pendientes.
+    GL.abrirModal({
+      titulo: 'No se puede cerrar la jornada ' + n,
       ancho: 'ancho',
       cuerpo:
-        '<p class="modal-texto">Elegí cómo resolver cada partido pendiente según el reglamento.</p>' +
-        pendientes.map(p => {
-          const localExp  = GL.esExpulsado(GL.jugador(p.local_id));
-          const visitaExp = GL.esExpulsado(GL.jugador(p.visitante_id));
-          const autoLabel = localExp && visitaExp ? 'Doble ausencia (expulsados)'
-            : localExp  ? 'Expulsado local — gana visita 1-0'
-            : visitaExp ? 'Expulsado visita — gana local 1-0'
-            : null;
-          return '<div class="campo-row" data-pend="' + p.id + '" style="align-items:end;border-bottom:1px solid var(--border);padding-bottom:10px">' +
-            '<div style="font-family:var(--gl-font-sans);font-weight:600;font-size:15px;flex:1">' +
-              esc(GL.nombreJugador(p.local_id)) + ' vs ' + esc(GL.nombreJugador(p.visitante_id)) + '</div>' +
-            (autoLabel
-              ? '<span style="color:var(--text-secondary);font-size:13px">' + esc(autoLabel) + '</span>'
-              : '<label class="campo" style="margin:0;min-width:200px"><span>Resolución</span>' +
-                '<select class="input" data-res="' + p.id + '">' +
-                  '<option value="walkover_local">Gana local 3-0 (visita ausente)</option>' +
-                  '<option value="walkover_visitante">Gana visita 3-0 (local ausente)</option>' +
-                  '<option value="doble_ausencia" selected>Doble ausencia 0-0</option>' +
-                '</select></label>') +
-          '</div>';
-        }).join('') +
-        '<div id="cj-resumen" style="margin-top:14px;padding:10px 12px;background:var(--bg-secondary);border-radius:var(--radius);font-size:13px;color:var(--text-secondary)"></div>',
-      acciones: '<button type="button" class="btn sec" data-cerrar>Cancelar</button>' +
-                '<button type="button" class="btn" id="cj-ok">Cerrar jornada</button>',
-      onAbrir(fondo, cerrar) {
-        // Actualizar resumen al cambiar cualquier select
-        function actualizarResumen() {
-          const lineas = resumenCierre(pendientes, fondo);
-          fondo.querySelector('#cj-resumen').innerHTML =
-            '<strong>Resumen:</strong> ' + pendientes.length + ' partido(s) a resolver — ' +
-            (lineas.length ? lineas.join(' · ') : 'todo automático por expulsiones');
-        }
-        fondo.querySelectorAll('[data-res]').forEach(s => s.addEventListener('change', actualizarResumen));
-        actualizarResumen();
-
-        fondo.querySelector('#cj-ok').addEventListener('click', async () => {
-          const btn = fondo.querySelector('#cj-ok');
-          btn.disabled = true;
-          btn.textContent = 'Cerrando...';
-
-          const resoluciones = pendientes
-            .filter(p => !GL.esExpulsado(GL.jugador(p.local_id)) && !GL.esExpulsado(GL.jugador(p.visitante_id)))
-            .map(p => ({
-              partido_id: p.id,
-              estado: fondo.querySelector('[data-res="' + p.id + '"]')
-                ? fondo.querySelector('[data-res="' + p.id + '"]').value
-                : 'doble_ausencia'
-            }));
-
-          await cerrarConFuncion(n, resoluciones, root, {
-            cerrar,
-            onError() { btn.disabled = false; btn.textContent = 'Cerrar jornada'; }
-          });
-        });
-      }
+        '<p class="modal-texto">Hay <strong>' + pendientes.length + '</strong> partido(s) pendiente(s). Para evitar cierres accidentales, la jornada no se cierra mientras haya pendientes.</p>' +
+        '<p class="modal-texto">Resuélvelos uno por uno desde Resultados (marcador, walkover, doble ausencia o déjalos como pendiente solo si aún no corresponde cerrarlos) y vuelve a intentar.</p>' +
+        '<div class="j5-lista-compacta">' + pendientes.map(p =>
+          '<div class="j5-lista-item"><span>' + esc(GL.nombreJugador(p.local_id)) + ' vs ' + esc(GL.nombreJugador(p.visitante_id)) + '</span>' +
+          '<span class="chip chip-warn">Pendiente</span></div>'
+        ).join('') + '</div>',
+      acciones: '<button type="button" class="btn" data-cerrar>Entendido</button>'
     });
-    iniciarIconos(); return m;
+    iniciarIconos();
+    return;
   }
 
   async function cerrarConFuncion(n, resoluciones, root, opciones) {

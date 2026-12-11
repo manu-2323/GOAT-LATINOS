@@ -625,6 +625,150 @@
           destacadoGoles: destacado ? numero(destacado.score) : 0
         };
       });
+    },
+
+    calcularResumenAcumulado(partidos, opciones) {
+      const o = opciones || {};
+      const todas = Array.isArray(partidos) ? partidos : [];
+      const total = Number(o.totalJornadas);
+      const limite = Number.isFinite(total) && total > 0 ? total : null;
+      const enAlcance = p => !!p &&
+        (!o.torneoId || !p.torneo_id || p.torneo_id === o.torneoId) &&
+        (!o.grupoId || p.grupo_id === o.grupoId) &&
+        (!limite || (Number(p.jornada) >= 1 && Number(p.jornada) <= limite)) &&
+        !!p.local_id && !!p.visitante_id && p.anulado !== true;
+      const vistos = new Set();
+      const lista = todas.filter(p => {
+        if (!enAlcance(p)) return false;
+        if (!ESTADOS_INFORME.has(String(p.estado || ''))) return false;
+        const clave = [p.torneo_id, p.grupo_id, p.jornada, p.local_id, p.visitante_id].join('|');
+        if (vistos.has(clave)) return false;
+        vistos.add(clave);
+        return true;
+      });
+      const reales = lista.filter(p => p.estado === 'jugado' && !GL.esAdministrativo(p));
+      const pendientes = todas.filter(p => enAlcance(p) && p.estado === 'pendiente');
+      const nombreJugadorSafe = id => {
+        if (!id) return '—';
+        const j = (o.jugadores || []).find(x => x && x.id === id);
+        if (j && (j.nombre_usuario || j.nombre)) return j.nombre_usuario || j.nombre;
+        try { return typeof GL.nombreJugador === 'function' ? GL.nombreJugador(id) : id; } catch (e) { return id; }
+      };
+      const jugadores = (o.jugadores || []).map(j => {
+        const rend = EST.calcularRendimiento(lista, j.id);
+        const pj = numero(rend.pj);
+        const pg = numero(rend.pg);
+        const pe = numero(rend.pe);
+        const efectividad = pj ? Math.round(((pg * 3 + pe) / (pj * 3)) * 100) : 0;
+        return Object.assign({
+          id: j.id,
+          nombre: j.nombre_usuario || j.nombre || nombreJugadorSafe(j.id),
+          efectividad
+        }, rend);
+      });
+      const conPJ = jugadores.filter(j => numero(j.pj) > 0);
+      const porNombre = (a, b) => String(a.nombre || '').localeCompare(String(b.nombre || ''), 'es');
+      const mejorEfectividad = conPJ.slice().sort((a, b) => b.efectividad - a.efectividad || b.pts - a.pts || b.gf - a.gf || porNombre(a, b))[0] || null;
+      const mejorRacha = conPJ.slice().sort((a, b) => numero(b.mejorRacha) - numero(a.mejorRacha) || b.pg - a.pg || porNombre(a, b))[0] || null;
+      const mejorAtaque = conPJ.slice().sort((a, b) => numero(b.gf) - numero(a.gf) || numero(b.dif) - numero(a.dif) || porNombre(a, b))[0] || null;
+      const menosVencida = conPJ.slice().sort((a, b) => numero(a.gcReglamentario) - numero(b.gcReglamentario) || numero(b.difReglamentario) - numero(a.difReglamentario) || porNombre(a, b))[0] || null;
+      const goleadas = reales.map(p => {
+        const r = GL.resultado(p);
+        const diff = Math.abs(numero(r.gf) - numero(r.gc));
+        const ganadorId = r.gf === r.gc ? null : (r.gf > r.gc ? p.local_id : p.visitante_id);
+        return {
+          id: p.id,
+          jornada: numero(p.jornada),
+          localId: p.local_id,
+          visitanteId: p.visitante_id,
+          local: nombreJugadorSafe(p.local_id),
+          visitante: nombreJugadorSafe(p.visitante_id),
+          marcador: r.texto,
+          gf: numero(r.gf),
+          gc: numero(r.gc),
+          diff,
+          ganadorId,
+          ganador: ganadorId ? nombreJugadorSafe(ganadorId) : 'Empate'
+        };
+      }).sort((a, b) => b.diff - a.diff || (b.gf + b.gc) - (a.gf + a.gc) || a.jornada - b.jornada);
+      const totales = {
+        partidos: lista.length,
+        partidosReales: reales.length,
+        pendientes: pendientes.length,
+        golesReales: jugadores.reduce((a, j) => a + numero(j.gf), 0),
+        golesReglamentarios: lista.reduce((a, p) => { const r = GL.resultado(p); return a + numero(r.gf) + numero(r.gc); }, 0),
+        promedioGolesPorPartidoReal: reales.length ? (jugadores.reduce((a, j) => a + numero(j.gf), 0) / (reales.length * 2)) : 0
+      };
+      return {
+        jugadores: jugadores.slice().sort((a, b) => b.pts - a.pts || b.difReglamentario - a.difReglamentario || b.gfReglamentario - a.gfReglamentario || porNombre(a, b)),
+        totales,
+        mejorEfectividad,
+        mejorRacha,
+        mejorAtaque,
+        menosVencida,
+        goleadas: goleadas.slice(0, 5),
+        partidos: lista
+      };
+    },
+
+    calcularProyeccionEliminatorias(partidos, opciones) {
+      const o = opciones || {};
+      const grupos = Array.isArray(o.grupos) ? o.grupos : [];
+      const nombre = id => {
+        if (!id) return 'Por definir';
+        try { return typeof GL.nombreJugador === 'function' ? GL.nombreJugador(id) : id; } catch (e) { return id; }
+      };
+      const clasificados = grupos.map(g => {
+        const letra = (typeof GL.letraGrupo === 'function' ? GL.letraGrupo(g) : (g.nombre || '')).toString().replace(/^Grupo\s+/i, '').trim() || g.id;
+        const tabla = ((typeof GL.clasificacion === 'function' ? GL.clasificacion(g.id) : []) || []).map((fila, i) => Object.assign({}, fila, {
+          nombre: fila.nombre_usuario || nombre(fila.jugador_id),
+          posicionReal: i + 1
+        }));
+        return {
+          grupoId: g.id,
+          grupo: letra,
+          filas: tabla,
+          top6: tabla.slice(0, 6),
+          pelea: tabla.slice(5, 9)
+        };
+      });
+      const porLetra = {};
+      clasificados.forEach(c => { porLetra[c.grupo] = c; });
+      const A = (porLetra.A || porLetra['A'] || { top6: [] }).top6.map(f => f.jugador_id);
+      const B = (porLetra.B || porLetra['B'] || { top6: [] }).top6.map(f => f.jugador_id);
+      const cruces = (A.length >= 6 && B.length >= 6) ? [
+        { fase: 'Ronda previa', local: A[2], visitante: B[5], regla: '3A vs 6B (ida y vuelta)' },
+        { fase: 'Ronda previa', local: A[3], visitante: B[4], regla: '4A vs 5B (ida y vuelta)' },
+        { fase: 'Ronda previa', local: A[4], visitante: B[3], regla: '5A vs 4B (ida y vuelta)' },
+        { fase: 'Ronda previa', local: A[5], visitante: B[2], regla: '6A vs 3B (ida y vuelta)' }
+      ].map(c => Object.assign({}, c, { localNombre: nombre(c.local), visitanteNombre: nombre(c.visitante) })) : [];
+      const totalJornadas = Number(o.totalJornadas) || 22;
+      const jornadas = Array.isArray(o.jornadas) ? o.jornadas : [];
+      const faseRegularCompleta = grupos.length > 0 && grupos.every(g => {
+        const delGrupo = jornadas.filter(j => j && j.grupo_id === g.id && Number(j.numero) <= totalJornadas);
+        const cerradas = delGrupo.filter(j => j.estado === 'cerrada').length;
+        return delGrupo.length ? cerradas >= delGrupo.length : false;
+      });
+      const pendientesFaseRegular = (Array.isArray(partidos) ? partidos : []).filter(p =>
+        p && (!o.torneoId || p.torneo_id === o.torneoId) && p.estado === 'pendiente' && Number(p.jornada) <= totalJornadas
+      ).length;
+      return {
+        faseRegularCompleta,
+        pendientesFaseRegular,
+        clasificados,
+        cruces,
+        reglas: [
+          'Clasifican 6 por grupo (12 en total) a eliminatorias.',
+          'Ronda previa: 3A vs 6B, 4A vs 5B, 5A vs 4B, 6A vs 3B (ida y vuelta).',
+          'Cuartos: 1A y 2A vs ganadores de previa; 1B y 2B vs ganadores de previa (ida y vuelta).',
+          'Semifinal y final: ida y vuelta.',
+          'Desempate: global; si persiste empate, gol de visita; si persiste, partido extra en casa del mejor clasificado en fase regular.',
+          '3er lugar: por rendimiento estadístico según reglas del módulo de eliminatorias.'
+        ],
+        nota: faseRegularCompleta
+          ? 'Clasificación matemática confirmada: la fase regular está cerrada para los grupos considerados.'
+          : 'Proyección basada en la tabla actual. No es clasificación matemática confirmada hasta cerrar la fase regular y resolver pendientes.'
+      };
     }
 
   };

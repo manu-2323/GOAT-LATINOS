@@ -10,8 +10,8 @@
   /* Contrato desplegado de gl_guardar_resultado_interno: solo estos estados.
      Las resoluciones por expulsión se registran al cerrar la jornada; ofrecerlas
      aquí produciría un rechazo del RPC y un falso éxito en la interfaz. */
-  const ESTADOS_GUARDABLES = ['jugado', 'walkover_local', 'walkover_visitante', 'doble_ausencia'];
-  const ESTADOS_CANONICOS = ['walkover_local', 'walkover_visitante', 'doble_ausencia'];
+  const ESTADOS_GUARDABLES = ['jugado', 'pendiente', 'walkover_local', 'walkover_visitante', 'doble_ausencia'];
+  const ESTADOS_CANONICOS = ['walkover_local', 'walkover_visitante', 'doble_ausencia', 'pendiente'];
   const MAX_GOLES = 99;
   const DIAS_RECIENTES = 7;
   const TIEMPO_ESPERA_IA_MS = 30000;
@@ -598,8 +598,8 @@
             esc(o.motivo || '') + '">' +
           '</label>'
         : '') +
-      '<p class="r7-pista">Estados disponibles: Jugado, Walkover local, Walkover vis. y Doble ausencia. ' +
-        'Las resoluciones por expulsión se registran al cerrar la jornada.</p>' +
+      '<p class="r7-pista">Estados disponibles: Jugado, Pendiente, Walkover local, Walkover vis. y Doble ausencia. ' +
+        'Pendiente no cuenta como partido jugado ni suma puntos/goles. Las resoluciones por expulsión se registran al cerrar la jornada.</p>' +
       '<details class="r7-detalles"' + (datos ? ' open' : '') + '><summary>' + icono('chart-no-axes-column', 14) + ' Estadísticas avanzadas (opcional)</summary>' +
         '<div class="r7-stats-grid">' + camposStats(p, cerrada, datos || statsForma) + '</div></details>' +
       (!cerrada && esCorreccion ? (
@@ -815,9 +815,18 @@
     if (selEstado) selEstado.addEventListener('change', () => {
       const v = selEstado.value, gl = g('#g-local'), gv = g('#g-visita');
       if (!gl || !gv) return;
-      if (!ESTADOS_CANONICOS.includes(v)) return;
-      const r = GL.resultado({ estado: v });
-      gl.value = r.gf; gv.value = r.gc;
+      if (!ESTADOS_CANONICOS.includes(v)) {
+        gl.readOnly = false; gv.readOnly = false;
+        return;
+      }
+      if (v === 'pendiente') {
+        gl.value = ''; gv.value = '';
+        gl.readOnly = true; gv.readOnly = true;
+      } else {
+        const r = GL.resultado({ estado: v });
+        gl.value = String(r.gf); gv.value = String(r.gc);
+        gl.readOnly = true; gv.readOnly = true;
+      }
     });
 
     const analizar = (selector) => {
@@ -960,13 +969,13 @@
   function validarMarcador(local, visita, estado) {
     if (ESTADOS_CANONICOS.includes(estado)) {
       const r = GL.resultado({ estado });
-      return { ok: true, golesLocal: r.gf, golesVisita: r.gc };
+      return { ok: true, golesLocal: r.gf, golesVisita: r.gc, estado };
     }
     const l = enteroNoNegativo(local, 'Goles del local', MAX_GOLES);
     if (!l.ok) return l;
     const v = enteroNoNegativo(visita, 'Goles del visitante', MAX_GOLES);
     if (!v.ok) return v;
-    return { ok: true, golesLocal: l.valor, golesVisita: v.valor };
+    return { ok: true, golesLocal: l.valor, golesVisita: v.valor, estado };
   }
 
   function verificarPartido(p, partidosActuales, esCorreccion) {
@@ -1121,6 +1130,10 @@
         GL.notificar('Indica el motivo de la corrección antes de guardar.', 'advertencia');
         return;
       }
+      if (estado === 'pendiente' && !esCorreccion) {
+        GL.notificar('Un partido nuevo ya está pendiente. Elige un estado válido para registrarlo.', 'advertencia');
+        return;
+      }
 
       const valor = selector => {
         const el = panel.querySelector(selector);
@@ -1134,6 +1147,10 @@
 
       if (estado === 'jugado' && !Mod.archivo && !p.captura_url && !Mod.datosIA) {
         GL.notificar('La captura es obligatoria para validar el resultado. Subí la imagen del partido.', 'advertencia');
+        return;
+      }
+      if (estado === 'pendiente' && esCorreccion && !motivo) {
+        GL.notificar('Indica el motivo antes de devolver el partido a pendiente.', 'advertencia');
         return;
       }
 
