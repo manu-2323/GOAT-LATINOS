@@ -3509,9 +3509,11 @@
           const nPart = Number(inParts.value) || 0;
           const lineas = [];
           if (nPts > 0)   lineas.push('· Descuento de ' + nPts + ' punto(s) en la tabla');
-          if (t.expulsion) {
-            lineas.push('· EXPULSIÓN: el jugador sale del torneo');
-            lineas.push('· Sus ' + pendientesDisponibles + ' partido(s) pendiente(s) se resolverán 1-0 a favor del rival (sin valla invicta)');
+                    if (t.expulsion) {
+            lineas.push('?? EXPULSI?N ADMINISTRATIVA: el jugador queda expulsado del torneo (la cuenta global se conserva).');
+            lineas.push('?? TODOS sus partidos del torneo (anteriores, pendientes y futuros; cualquier estado/jornada, incluso cerradas) pasar?n a derrota administrativa 0-1 (1-0 para el rival).');
+            lineas.push('?? Se recalcular?n puntos, PJ/PG/PE/PP/GF/GC/DG, stats y tablas del torneo. No se inventan goles individuales.');
+            lineas.push('?? Acci?n transaccional e idempotente, con auditor?a y trazabilidad. No afecta otros torneos.');
           } else if (nPart > 0) {
             lineas.push('· Suspensión de ' + nPart + ' partido(s)');
             lineas.push('· Los próximos ' + Math.min(nPart, pendientesDisponibles) + ' partido(s) pendientes en fase regular se resolverán 3-0 al rival');
@@ -3550,6 +3552,21 @@
             cerrar(); return;
           }
 
+          if (t.expulsion) {
+            const totalPartidos = (Mod.partidosCache || []).filter(p => p.local_id === j.id || p.visitante_id === j.id).length;
+            const ok = window.confirm(
+              'CONFIRMAR EXPULSIÓN ADMINISTRATIVA\n\n' +
+              'Jugador: ' + (j.nombre_usuario || j.id) + '\n' +
+              'Torneo: ' + ((GL.torneo() && GL.torneo().nombre) || GL.torneoId() || '') + '\n\n' +
+              'Esto convertirá TODOS sus partidos del torneo (' + totalPartidos + ' en cache) en derrota administrativa 0-1 (1-0 para el rival), ' +
+              'incluyendo anteriores, pendientes, futuros y jornadas cerradas.\n\n' +
+              'Se recalculará la clasificación/estadísticas del torneo. No se borrará la cuenta global ni se tocarán otros torneos.\n\n' +
+              'La acción es administrativa, transaccional e idempotente (con auditoría).\n\n' +
+              '¿Deseas continuar?'
+            );
+            if (!ok) return;
+          }
+
           btn.disabled = true;
           btn.innerHTML = icono('loader-circle', 16, 'girando') + 'Aplicando…';
 
@@ -3564,27 +3581,46 @@
           };
 
           try {
-            // 1. Registrar la sanción
-            const { error: errSan } = await sb.from('sanciones').insert(row);
-            if (errSan) throw new Error(GL.mensaje(errSan, 'guardar', 'la administración'));
-
-            // 2. Actualizar estado del jugador y resolver partidos
             let resPartidos = { resueltos: 0, errores: [], advertencias: [] };
 
             if (t.expulsion) {
-              // Expulsión definitiva
-              const { error: errJ } = await sb.from('jugadores')
-                .update({ activo: false, rol: 'expulsado', suspendido: true })
-                .eq('id', j.id)
-                .neq('rol', 'expulsado'); // No re-expulsar si ya lo era (protección)
-              if (errJ) throw new Error(GL.mensaje(errJ, 'guardar', 'la administración'));
-              resPartidos = await resolverPartidosPorSancion(j.id, { tipo: 'expulsion' });
-            } else if (row.partidos_suspension > 0) {
-              // Suspensión temporal
+              // Expulsi?n administrativa DEFINITIVA (servidor, transaccional, idempotente).
+              // Convierte TODOS los partidos del jugador en el torneo a 0-1 (1-0 rival),
+              // recalcula clasificaciones y audita. No toca otros torneos ni borra cuentas.
+              const solicitudId = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : (Date.now() + '-' + Math.random().toString(16).slice(2));
+              const { data, error } = await sb.rpc('gl_expulsar_jugador_torneo', {
+                p_torneo_id:   GL.torneo().id,
+                p_jugador_id:  j.id,
+                p_motivo:      motivo,
+                p_solicitud_id: solicitudId
+              });
+              if (error) throw new Error(GL.mensaje(error, 'guardar', 'la administraci?n'));
+              if (!data || data.ok !== true) throw new Error((data && (data.mensaje || data.error)) || 'No se pudo aplicar la expulsi?n administrativa.');
+
+              resPartidos.resueltos = Number(data.partidos_afectados || 0);
+              const ya = Number(data.partidos_ya_en_estado_objetivo || 0);
+              if (ya > 0) resPartidos.advertencias.push(ya + ' partido(s) ya estaban en derrota administrativa (idempotente, sin cambios).');
+              if (data.ya_aplicado) resPartidos.advertencias.push('Esta expulsi?n administrativa ya estaba aplicada; no se duplic?.');
+
+              cerrar();
+              const msg = (data.ya_aplicado ? 'Expulsi?n administrativa ya aplicada.' : 'Expulsi?n administrativa aplicada.')
+                + ' ' + resPartidos.resueltos + ' partido(s) convertido(s) a 0-1 (1-0 rival). Clasificaci?n recalculada.';
+              resPartidos.advertencias.forEach(a => GL.notificar(a, 'advertencia'));
+              GL.notificar(msg, 'exito');
+              await refrescar(root);
+              return;
+            }
+
+            // 1. Registrar la sanci?n (no expulsi?n)
+            const { error: errSan } = await sb.from('sanciones').insert(row);
+            if (errSan) throw new Error(GL.mensaje(errSan, 'guardar', 'la administraci?n'));
+
+            // 2. Actualizar estado del jugador y resolver partidos (suspensi?n)
+            if (row.partidos_suspension > 0) {
               const { error: errJ } = await sb.from('jugadores')
                 .update({ suspendido: true })
                 .eq('id', j.id);
-              if (errJ) throw new Error(GL.mensaje(errJ, 'guardar', 'la administración'));
+              if (errJ) throw new Error(GL.mensaje(errJ, 'guardar', 'la administraci?n'));
               resPartidos = await resolverPartidosPorSancion(j.id, {
                 tipo: 'suspension',
                 partidosSuspension: row.partidos_suspension
@@ -3594,7 +3630,7 @@
             // 3. Recalcular tabla
             await recalcularTodosLosGrupos();
 
-            // 4. Auditoría (esperada: el resultado se refleja en el aviso)
+            // 4. Auditor?a (esperada: el resultado se refleja en el aviso)
             const trazable = await auditar('sancion_aplicada', 'sancion', null, {
               jugador:    j.nombre_usuario,
               tipo:       row.tipo,
@@ -3604,8 +3640,8 @@
               resueltos:  resPartidos.resueltos
             });
 
-            // 5. Notificación con detalle
-            let msg = 'Sanción aplicada.';
+            // 5. Notificaci?n con detalle
+            let msg = 'Sanci?n aplicada.';
             if (resPartidos.resueltos) msg += ' ' + resPartidos.resueltos + ' partido(s) resuelto(s).';
             if (resPartidos.errores.length) {
               msg += ' Hubo errores en ' + resPartidos.errores.length + ' partido(s): ' + resPartidos.errores[0];
@@ -3613,7 +3649,7 @@
             if (resPartidos.advertencias.length) {
               resPartidos.advertencias.forEach(a => GL.notificar(a, 'advertencia'));
             }
-            if (!trazable) msg += ' No se pudo registrar la auditoría.';
+            if (!trazable) msg += ' No se pudo registrar la auditor?a.';
 
             cerrar();
             GL.notificar(msg, resPartidos.errores.length ? 'advertencia' : 'exito');
