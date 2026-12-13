@@ -318,6 +318,245 @@
   </style>`;
 
   /* ================================================================
+     PLANTILLA: ELIMINATORIAS OFICIALES
+     Lámina dedicada 1280×720 capturada a 2× (2560×1440). No es una
+     captura de la interfaz: se dibuja desde el modelo real del cuadro.
+     ================================================================ */
+  const CSS_ELIMINATORIAS = `
+  <style>
+    .ex-elim,.ex-elim *{box-sizing:border-box;margin:0;padding:0}
+    .ex-elim{width:1280px;height:720px;position:relative;overflow:hidden;background:#0B0D10;color:#F5F6F7;font-family:'Inter',system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+    .ex-elim:before{content:'';position:absolute;inset:0;background:
+      radial-gradient(900px 340px at 78% -10%,rgba(225,29,53,.18),transparent 62%),
+      radial-gradient(700px 300px at 10% 110%,rgba(225,29,53,.10),transparent 65%),
+      linear-gradient(180deg,#0B0D10 0%,#0d1014 55%,#0B0D10 100%);pointer-events:none}
+    .ex-head{position:absolute;left:0;top:0;width:1280px;height:96px;display:flex;align-items:center;justify-content:space-between;padding:18px 40px 14px;border-bottom:1px solid rgba(255,255,255,.08);z-index:2}
+    .ex-head:after{content:'';position:absolute;left:40px;bottom:-1px;width:250px;height:2px;background:linear-gradient(90deg,#E11D35,rgba(225,29,53,0))}
+    .ex-brand{font-size:32px;font-weight:800;letter-spacing:-.02em;line-height:1}
+    .ex-brand span{color:#FF6B7A}
+    .ex-tagline{margin-top:8px;font-size:10px;font-weight:800;letter-spacing:.34em;color:#FF6B7A;text-transform:uppercase}
+    .ex-title{margin-top:5px;font-size:18px;font-weight:700;letter-spacing:.02em;color:#F5F6F7}
+    .ex-head-right{display:flex;align-items:center;gap:16px}
+    .ex-trofeo-wrap{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,rgba(245,197,24,.22),rgba(245,197,24,.04) 62%,transparent 72%);border:1px solid rgba(245,197,24,.28)}
+    .ex-trofeo{color:#F5C518}
+    .ex-head-meta{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:8px;font-weight:700;letter-spacing:.12em;color:#7A828E}
+    .ex-head-meta span:first-child{color:#F5F6F7}
+    .ex-col-head{position:absolute;top:110px;width:260px;display:flex;align-items:center;gap:9px;z-index:2}
+    .ex-col-num{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:rgba(225,29,53,.14);border:1px solid rgba(225,29,53,.35);color:#FF6B7A;font-size:9px;font-weight:800}
+    .ex-col-head b{display:block;font-size:11px;font-weight:800;letter-spacing:.12em}
+    .ex-col-head span{display:block;font-size:7.5px;font-weight:600;letter-spacing:.1em;color:#7A828E;margin-top:2px}
+    .ex-links{position:absolute;left:0;top:0;width:1280px;height:720px;z-index:0;pointer-events:none}
+    .ex-links path{fill:none;stroke:rgba(225,29,53,.34);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+    .ex-card{position:absolute;width:260px;height:112px;padding:6px 8px;border-radius:10px;background:linear-gradient(180deg,#191d22 0%,#14171B 100%);border:1px solid #2E353D;box-shadow:0 6px 18px rgba(0,0,0,.28);z-index:1;overflow:hidden}
+    .ex-card-final{height:120px;border-color:rgba(245,197,24,.5);box-shadow:0 0 0 1px rgba(245,197,24,.12),0 12px 30px rgba(0,0,0,.45);background:linear-gradient(180deg,#211d13 0%,#14171B 100%)}
+    .ex-card-res{border-color:rgba(0,212,170,.45)}
+    .ex-card-top{display:flex;align-items:center;justify-content:space-between;height:14px;margin-bottom:3px}
+    .ex-kicker{display:inline-flex;align-items:center;gap:4px;font-size:7.5px;font-weight:800;letter-spacing:.12em;color:#9299A3}
+    .ex-card-final .ex-kicker{color:#F5C518}
+    .ex-status{font-size:6.5px;font-weight:800;letter-spacing:.08em;padding:2px 5px;border-radius:999px;text-transform:uppercase}
+    .ex-status.pend{background:rgba(122,130,142,.14);color:#9299A3}
+    .ex-status.gold{background:rgba(245,179,1,.14);color:#F5B301}
+    .ex-status.green{background:rgba(0,212,170,.14);color:#00D4AA}
+    .ex-team{display:flex;align-items:center;gap:6px;height:32px;padding:2px 4px;border-radius:6px}
+    .ex-team.win{background:rgba(225,29,53,.13)}
+    .ex-team.pend{opacity:.72}
+    .ex-flag{width:16px;height:11px;object-fit:cover;border-radius:2px;flex:none}
+    .ex-flag-none{display:grid;place-items:center;background:#20252B;color:#7A828E;font-size:8px;font-weight:800}
+    .ex-team-txt{min-width:0;flex:1;display:flex;flex-direction:column;gap:1px}
+    .ex-name{font-size:10.5px;font-weight:700;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ex-direct{font-style:normal;font-size:6px;font-weight:800;letter-spacing:.06em;color:#FF6B7A;margin-left:4px;vertical-align:1px}
+    .ex-sub{font-size:6.5px;font-weight:600;letter-spacing:.04em;color:#7A828E;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ex-score{font-size:13px;font-weight:800;color:#F5F6F7;font-variant-numeric:tabular-nums;min-width:14px;text-align:right}
+    .ex-team.win .ex-score{color:#FF6B7A}
+    .ex-meta{display:flex;align-items:center;justify-content:space-between;gap:4px;height:16px;margin-top:2px;padding-top:3px;border-top:1px solid rgba(255,255,255,.07);font-size:6.5px;font-weight:600;color:#7A828E}
+    .ex-meta b{color:#F5C518;font-weight:800}
+    .ex-champ{position:absolute;width:260px;height:78px;padding:9px 12px;border-radius:10px;background:linear-gradient(135deg,rgba(245,197,24,.10),rgba(20,23,27,.9));border:1px dashed rgba(245,197,24,.32);z-index:1}
+    .ex-champ.res{border-style:solid;border-color:rgba(245,197,24,.55);background:linear-gradient(135deg,rgba(245,197,24,.16),rgba(20,23,27,.92))}
+    .ex-champ-label{display:flex;align-items:center;gap:5px;font-size:7.5px;font-weight:800;letter-spacing:.14em;color:#F5C518;text-transform:uppercase}
+    .ex-champ strong{display:block;margin-top:4px;font-size:15px;font-weight:800;line-height:1.05;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .ex-champ-sub{display:block;margin-top:3px;font-size:7px;font-weight:600;color:#9299A3}
+    .ex-third{display:block;margin-top:4px;font-size:7px;font-weight:700;color:#F5C518}
+    .ex-foot{position:absolute;left:0;bottom:0;width:1280px;height:66px;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:0 40px;background:rgba(8,10,13,.86);border-top:1px solid rgba(255,255,255,.08);z-index:2}
+    .ex-foot-crit{font-size:8px;line-height:1.6;color:#9299A3;max-width:860px}
+    .ex-foot-crit b{color:#F5F6F7;letter-spacing:.08em}
+    .ex-foot-date{text-align:right;font-size:7.5px;line-height:1.6;color:#7A828E;white-space:nowrap}
+  </style>`;
+
+  function htmlPlantillaEliminatorias(modelo, opciones) {
+    const m = modelo || {};
+    const playin = m.playin || [];
+    const cuartos = m.cuartos || [];
+    const semis = m.semis || [];
+    const final = m.final || [];
+    const o = opciones || {};
+
+    const PX = 32, QX = 347, SX = 662, FX = 977, ANCHO = 260;
+    const PY = [158, 282, 406, 530];
+    const QY = [158, 282, 406, 530];
+    const SY = [220, 468];
+    const FY = 336;
+    const H = 112;
+    const centro = (arr, i, alto) => arr[i] + (alto || H) / 2;
+
+    /* SVG inline: html2canvas no ejecuta Lucide, así que el trofeo del PNG
+       se dibuja con vectores propios para que nunca salga vacío. */
+    const trofeo = (size, color) =>
+      '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" ' +
+        'stroke="' + (color || '#F5C518') + '" stroke-width="1.7" stroke-linecap="round" ' +
+        'stroke-linejoin="round" style="flex:none">' +
+        '<path d="M8 21h8"/><path d="M12 17v4"/>' +
+        '<path d="M7 4h10v5a5 5 0 0 1-10 0V4z"/>' +
+        '<path d="M17 5h3v2a3 3 0 0 1-3 3"/><path d="M7 5H4v2a3 3 0 0 0 3 3"/>' +
+      '</svg>';
+
+    const bandera = slot => {
+      const url = slot && slot.pais ? GL.banderaUrl(slot.pais) : '';
+      return url
+        ? '<img class="ex-flag" src="' + esc(url) + '" alt="' + esc(slot.nombre) + '">'
+        : '<span class="ex-flag ex-flag-none">?</span>';
+    };
+
+    const estado = tie => {
+      switch (tie && tie.estadoCruce) {
+        case 'resuelto': return ['RESUELTO', 'green'];
+        case 'resuelto_visita': return ['GOL DE VISITA', 'green'];
+        case 'resuelto_extra': return ['RESUELTO · EXTRA', 'green'];
+        case 'necesita_extra': return ['NECESITA EXTRA', 'gold'];
+        case 'ida_jugada': return ['IDA JUGADA', 'gold'];
+        case 'vuelta_jugada': return ['VUELTA JUGADA', 'gold'];
+        default: return ['PENDIENTE', 'pend'];
+      }
+    };
+
+    const slotHtml = (tie, slot, lado) => {
+      if (!slot) return '';
+      const win = !!tie.ganador && tie.ganador === slot.id;
+      const score = tie.parcial ? (lado === 'a' ? tie.globalA : tie.globalB) : '—';
+      const sub = slot.pendiente
+        ? (slot.meta || 'Pendiente')
+        : slot.directo
+          ? 'CLASIFICADO — ' + slot.meta
+          : slot.meta + (slot.origen ? ' · ' + slot.origen : '');
+      return '<div class="ex-team' + (win ? ' win' : '') + (slot.pendiente ? ' pend' : '') + '">' +
+        bandera(slot) +
+        '<div class="ex-team-txt"><span class="ex-name">' + esc(slot.nombre) +
+          (slot.directo ? '<i class="ex-direct">DIRECTO A CUARTOS</i>' : '') +
+        '</span><span class="ex-sub">' + esc(sub) + '</span></div>' +
+        '<span class="ex-score">' + score + '</span>' +
+      '</div>';
+    };
+
+    const card = (tie, x, y) => {
+      const [txt, tono] = estado(tie);
+      const esFinal = tie.fase === 'final';
+      return '<div class="ex-card' + (esFinal ? ' ex-card-final' : '') +
+        (tie.ganador ? ' ex-card-res' : '') + '" style="left:' + x + 'px;top:' + y + 'px">' +
+        '<div class="ex-card-top"><span class="ex-kicker">' +
+          (esFinal ? trofeo(11) : '') + esc(tie.etiqueta) +
+        '</span><span class="ex-status ' + tono + '">' + txt + '</span></div>' +
+        slotHtml(tie, tie.a, 'a') + slotHtml(tie, tie.b, 'b') +
+        '<div class="ex-meta"><span>Ida ' + esc(tie.textoIda) + '</span>' +
+          '<span>Vuelta ' + esc(tie.textoVuelta) + '</span>' +
+          '<b>Global ' + esc(tie.textoGlobal) + '</b></div>' +
+      '</div>';
+    };
+
+    const linea = (x1, y1, x2, y2) => {
+      const mid = x1 + (x2 - x1) / 2;
+      return '<path d="M' + x1 + ' ' + y1 + ' H' + mid + ' V' + y2 + ' H' + x2 + '"/>';
+    };
+
+    const enlaces = [
+      // Play-In -> Cuartos (la distribución oficial cruza las llaves)
+      [PX + ANCHO, centro(PY, 0), QX, centro(QY, 3)], // P1 -> Q4
+      [PX + ANCHO, centro(PY, 1), QX, centro(QY, 1)], // P2 -> Q2
+      [PX + ANCHO, centro(PY, 2), QX, centro(QY, 0)], // P3 -> Q1
+      [PX + ANCHO, centro(PY, 3), QX, centro(QY, 2)], // P4 -> Q3
+      // Cuartos -> Semifinales
+      [QX + ANCHO, centro(QY, 0), SX, centro(SY, 0)],
+      [QX + ANCHO, centro(QY, 1), SX, centro(SY, 0)],
+      [QX + ANCHO, centro(QY, 2), SX, centro(SY, 1)],
+      [QX + ANCHO, centro(QY, 3), SX, centro(SY, 1)],
+      // Semifinales -> Gran Final
+      [SX + ANCHO, centro(SY, 0), FX, FY + 60],
+      [SX + ANCHO, centro(SY, 1), FX, FY + 60]
+    ];
+
+    const cabeceras = [
+      [PX, '01', 'PLAY-IN', 'OCTAVOS · IDA Y VUELTA'],
+      [QX, '02', 'CUARTOS', 'DIRECTOS + GANADORES'],
+      [SX, '03', 'SEMIFINALES', 'EL CAMINO SE ACORTA'],
+      [FX, '04', 'GRAN FINAL', 'UNA SOLA HISTORIA']
+    ].map(([x, num, titulo, sub]) =>
+      '<div class="ex-col-head" style="left:' + x + 'px">' +
+        '<span class="ex-col-num">' + num + '</span>' +
+        '<div><b>' + titulo + '</b><span>' + sub + '</span></div>' +
+      '</div>').join('');
+
+    const tarjetas = []
+      .concat(playin.map((t, i) => card(t, PX, PY[i])))
+      .concat(cuartos.map((t, i) => card(t, QX, QY[i])))
+      .concat(semis.map((t, i) => card(t, SX, SY[i])))
+      .concat(final.map((t, i) => card(t, FX, FY)))
+      .join('');
+
+    const campeon = m.campeon;
+    const tercero = m.tercero;
+    const fecha = o.fecha || new Date().toLocaleString('es-ES', {
+      day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+    });
+
+    const campeonHtml = '<div class="ex-champ' + (campeon ? ' res' : '') +
+      '" style="left:' + FX + 'px;top:470px">' +
+      '<span class="ex-champ-label">' + trofeo(14) + 'Campeón</span>' +
+      '<strong>' + esc(campeon ? GL.nombreJugador(campeon) : 'Por definir') + '</strong>' +
+      '<span class="ex-champ-sub">' +
+        (campeon ? 'Título confirmado' : 'Se define en la Gran Final') +
+      '</span>' +
+      '<span class="ex-third">Tercer lugar: ' +
+        esc(tercero ? GL.nombreJugador(tercero) : 'Por definir') + '</span>' +
+    '</div>';
+
+    return CSS_ELIMINATORIAS +
+      '<div class="ex-elim">' +
+        '<header class="ex-head">' +
+          '<div class="ex-head-left">' +
+            '<div class="ex-brand">GOATS LATINOS <span>2026</span></div>' +
+            '<div class="ex-tagline">CAMINO AL CAMPEONATO</div>' +
+            '<div class="ex-title">ELIMINATORIAS OFICIALES</div>' +
+          '</div>' +
+          '<div class="ex-head-right">' +
+            '<div class="ex-head-meta"><span>12 CLASIFICADOS</span><span>IDA Y VUELTA</span>' +
+              '<span>GLOBAL · VISITA · EXTRA</span></div>' +
+            '<div class="ex-trofeo-wrap">' + trofeo(46) + '</div>' +
+          '</div>' +
+        '</header>' +
+        '<svg class="ex-links" viewBox="0 0 1280 720" xmlns="http://www.w3.org/2000/svg">' +
+          enlaces.map(([x1, y1, x2, y2]) => linea(x1, y1, x2, y2)).join('') +
+        '</svg>' +
+        cabeceras + tarjetas + campeonHtml +
+        '<footer class="ex-foot">' +
+          '<div class="ex-foot-crit"><b>CRITERIOS</b> · Global = ida + vuelta · ' +
+            'Gol de visita como desempate · Partido extra independiente en casa del mejor clasificado · ' +
+            'Tercer lugar automático por rendimiento estadístico.</div>' +
+          '<div class="ex-foot-date">Generado el ' + esc(fecha) +
+            '<br>GOATS LATINOS · Cuadro oficial</div>' +
+        '</footer>' +
+      '</div>';
+  }
+
+  async function exportarEliminatorias(modelo, nombre) {
+    try {
+      GL.notificar('Preparando imagen…', 'info', 'loader-circle');
+      await capturarPlantilla(
+        htmlPlantillaEliminatorias(modelo),
+        nombre || 'GOATS_Eliminatorias', 1280, 2);
+    } catch (e) {
+      avisarError(e);
+    }
+  }
+
+  /* ================================================================
      PLANTILLA: TABLA DE POSICIONES
      Columnas correctas: #, Jugador, País, PJ, G, E, P, GF, GC, Dif, Pts
      ================================================================ */
@@ -892,8 +1131,9 @@
   Modulos['exportar-png'] = {
     titulo: 'Exportar PNG',
     exportar, exportarTabla, exportarStats, exportarPerfil, exportarPartidosHoy,
-    exportarInformeEstadisticas,
+    exportarInformeEstadisticas, exportarEliminatorias,
     _htmlInforme: htmlPlantillaInformeEstadisticas,
+    _htmlEliminatorias: htmlPlantillaEliminatorias,
     _nombreSeguro: nombreSeguro,
     _paisPlano: paisPlano,
     _filasPodioPlano: filasPodioPlano
@@ -904,4 +1144,5 @@
   GL.exportarInformeEstadisticas = exportarInformeEstadisticas;
   GL.exportarPerfil      = exportarPerfil;
   GL.exportarPartidosHoy = exportarPartidosHoy;
+  GL.exportarEliminatorias = exportarEliminatorias;
 })();

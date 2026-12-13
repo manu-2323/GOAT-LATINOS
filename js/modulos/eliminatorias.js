@@ -1,11 +1,35 @@
 /* =====================================================================
-   MÓDULO 8 — Eliminatorias (bracket visual, ida y vuelta)
-   Los cruces se guardan en `partidos` con jornadas 23 a 30.
-   Modelo de cruce formalizado:
-     fase, numero, a (local ida), b (visitante ida),
-     ida, vuelta, extra,
-     globalA, globalB, golesVisitaA, golesVisitaB,
-     necesitaExtra, ganador, estadoCruce
+   MÓDULO 8 — Eliminatorias (cuadro oficial, ida y vuelta)
+   ---------------------------------------------------------------------
+   El cuadro respeta la distribución oficial comunicada por el
+   administrador al cerrar la jornada 22:
+
+     Play-In / Octavos
+       P1: 3.º Grupo B vs 6.º Grupo A
+       P2: 3.º Grupo A vs 6.º Grupo B
+       P3: 4.º Grupo B vs 5.º Grupo A
+       P4: 4.º Grupo A vs 5.º Grupo B
+
+     Cuartos
+       Q1: 1.º Grupo A vs ganador P3
+       Q2: 2.º Grupo B vs ganador P2
+       Q3: 1.º Grupo B vs ganador P4
+       Q4: 2.º Grupo A vs ganador P1
+
+     Semifinales
+       S1: ganador Q1 vs ganador Q2
+       S2: ganador Q3 vs ganador Q4
+
+     Gran final
+       F1: ganador S1 vs ganador S2
+
+   Los cruces se guardan en `partidos` con jornadas 23 a 30 y los
+   partidos extra en 31+. El bracket vive en el primer grupo del torneo
+   (Grupo A) porque es un cuadro único, pero los jugadores conservan su
+   grupo y posición reales para mostrarlos.
+
+   El módulo nunca modifica resultados de fase regular: solo lee la
+   clasificación y escribe/actualiza partidos con jornada >= 23.
    ===================================================================== */
 (function () {
   const BASE = {
@@ -14,29 +38,68 @@
     semis:   CONFIG.JORNADA_PLAYOFF_INICIO + 4,  // 27-28
     final:   CONFIG.JORNADA_PLAYOFF_INICIO + 6   // 29-30
   };
+
+  const ORDEN = ['previa', 'cuartos', 'semis', 'final'];
+
   const FASES = [
-    { key: 'previa',  titulo: 'Ronda previa' },
-    { key: 'cuartos', titulo: 'Cuartos de final' },
-    { key: 'semis',   titulo: 'Semifinales' },
-    { key: 'final',   titulo: 'Final' }
+    { key: 'previa',  titulo: 'Play-In',        subtitulo: 'Octavos · Ida y vuelta', numero: '01', corto: 'Play-In' },
+    { key: 'cuartos', titulo: 'Cuartos',        subtitulo: 'Directos + ganadores',   numero: '02', corto: 'Cuartos' },
+    { key: 'semis',   titulo: 'Semifinales',    subtitulo: 'El camino se acorta',    numero: '03', corto: 'Semifinales' },
+    { key: 'final',   titulo: 'Gran Final',     subtitulo: 'Una sola historia',      numero: '04', corto: 'Final' }
   ];
+
+  /* Distribución oficial. La identidad manda: los cruces se buscan por
+     jugador, nunca por el orden en que fueron insertados en la base. */
+  const OFICIAL_PLAYIN = [
+    { id: 'P1', a: { g: 'B', pos: 3 }, b: { g: 'A', pos: 6 } },
+    { id: 'P2', a: { g: 'A', pos: 3 }, b: { g: 'B', pos: 6 } },
+    { id: 'P3', a: { g: 'B', pos: 4 }, b: { g: 'A', pos: 5 } },
+    { id: 'P4', a: { g: 'A', pos: 4 }, b: { g: 'B', pos: 5 } }
+  ];
+
+  const OFICIAL_CUARTOS = [
+    { id: 'Q1', direct: { g: 'A', pos: 1 }, from: 'P3' },
+    { id: 'Q2', direct: { g: 'B', pos: 2 }, from: 'P2' },
+    { id: 'Q3', direct: { g: 'B', pos: 1 }, from: 'P4' },
+    { id: 'Q4', direct: { g: 'A', pos: 2 }, from: 'P1' }
+  ];
+
+  const OFICIAL_SEMIS = [
+    { id: 'S1', from: ['Q1', 'Q2'] },
+    { id: 'S2', from: ['Q3', 'Q4'] }
+  ];
+
+  const OFICIAL_FINAL = [{ id: 'F1', from: ['S1', 'S2'] }];
+
   // Los partidos extra van en una numeración propia (31 en adelante).
   // Antes se usaba base+2: la previa (23) ponía el extra en 25, donde ya
   // jugaban los cuartos, y semis en 29, donde ya jugaba la final.
   const JORNADA_EXTRA_BASE = CONFIG.JORNADA_PLAYOFF_FIN + 1;
   function jornadaExtraPara(fase, numero) {
-    const orden = ['previa', 'cuartos', 'semis', 'final'];
-    const bloque = Math.max(0, orden.indexOf(fase)) * 10;
+    const bloque = Math.max(0, ORDEN.indexOf(fase)) * 10;
     return JORNADA_EXTRA_BASE + bloque + (Number(numero) || 0);
   }
 
+  const ESTADOS_CRUCE = {
+    pendiente:      { texto: 'Pendiente',            tono: 'neutral' },
+    vuelta_jugada:  { texto: 'Vuelta jugada',        tono: 'gold' },
+    ida_jugada:     { texto: 'Ida jugada',           tono: 'gold' },
+    necesita_extra: { texto: 'Necesita extra',       tono: 'gold' },
+    resuelto:       { texto: 'Resuelto',             tono: 'green' },
+    resuelto_visita:{ texto: 'Resuelto · visita',    tono: 'green' },
+    resuelto_extra: { texto: 'Resuelto · extra',     tono: 'green' }
+  };
+
   // Guardia anti-doble-clic para generarSiguiente
   let _generando = false;
+  let _resizeListener = null;
+  let _resizeObserver = null;
 
   const Mod = {
     titulo: 'Eliminatorias',
     partidos: [],
     seeds: null,
+    modelo: null,
 
     async render(el) {
       el.innerHTML = GL.skeleton(6);
@@ -51,7 +114,8 @@
         Mod.partidos = (await GL.partidos({ torneo_id: GL.torneoId() }))
           .filter(p => Number(p.jornada) >= BASE.previa);
         Mod.seeds = calcularSeeds();
-        const estado = estadoGeneral();
+        Mod.modelo = construirModelo();
+        const estado = estadoGeneral(Mod.modelo);
         el.innerHTML =
           '<div class="seccion-head"><div class="seccion-titulo"><h2>Eliminatorias</h2>' +
             '<p>12 clasificados (6 por grupo) · Global ida y vuelta · Gol de visita como desempate · Partido extra si persiste el empate</p></div>' +
@@ -60,8 +124,8 @@
               '<button type="button" class="btn sec" data-export>' + icono('image', 16) + 'Exportar PNG</button>' +
               (GL.esAdmin() ? '<button type="button" class="btn" data-gen>' + icono('sparkles', 16) + 'Generar ronda</button>' : '') +
             '</div></div>' +
-          '<div id="bracket-export" style="padding:8px;background:var(--bg-primary);border-radius:var(--radius)">' +
-            '<div id="contenido-bracket"></div>' +
+          '<div id="bracket-panel" class="bracket-panel">' +
+            htmlBracket(Mod.modelo) +
             '<p class="nota-pie mt">' +
               'Desempate 1: goles de visita · ' +
               'Desempate 2: partido extra en casa del mejor clasificado en fase regular · ' +
@@ -69,190 +133,704 @@
               'Los marcadores de ida y vuelta nunca se modifican para simular desempate.' +
             '</p>' +
           '</div>';
-        pintar(el);
+        Mod._root = el;
+        enlazarBracket(el);
         const gen = el.querySelector('[data-gen]');
         if (gen) gen.addEventListener('click', () => generarSiguiente(el));
-        el.querySelector('[data-export]').addEventListener('click', () =>
-          GL.exportarPNG('bracket-export', 'GOATS_Eliminatorias'));
-      } catch (e) { console.error(e); el.innerHTML = GL.error(GL.mensaje(e, 'cargar', 'las eliminatorias'), null, 'las eliminatorias'); }
+        const exp = el.querySelector('[data-export]');
+        if (exp) exp.addEventListener('click', () => exportarBracket(el));
+        programarConectores(el);
+      } catch (e) {
+        console.error(e);
+        el.innerHTML = GL.error(GL.mensaje(e, 'cargar', 'las eliminatorias'), null, 'las eliminatorias');
+      }
       iniciarIconos();
+    },
+
+    destruir() {
+      if (_resizeListener) { window.removeEventListener('resize', _resizeListener); _resizeListener = null; }
+      if (_resizeObserver) { try { _resizeObserver.disconnect(); } catch (e) {} _resizeObserver = null; }
+      Mod._root = null;
     }
   };
 
   /* ------------------------------------------------------------------ */
-  /* MODELO DE CRUCE FORMALIZADO                                         */
-  /* Cada cruce expone todos sus campos de forma explícita.             */
+  /* UTILIDADES                                                          */
   /* ------------------------------------------------------------------ */
+  function ordinal(n) {
+    return n ? (Number(n) + '.º') : '';
+  }
 
+  function nombrePartida(id) {
+    const m = String(id || '').match(/^P(\d+)$/);
+    return m ? 'Partida ' + m[1] : 'Partida';
+  }
+
+  function nombreCuarto(id) {
+    const m = String(id || '').match(/^Q(\d+)$/);
+    return m ? 'Cuartos ' + m[1] : 'Cuartos';
+  }
+
+  function nombreSemi(id) {
+    const m = String(id || '').match(/^S(\d+)$/);
+    return m ? 'Semifinal ' + m[1] : 'Semifinal';
+  }
+
+  function esJugado(p) {
+    return !!(p && p.estado && p.estado !== 'pendiente');
+  }
+
+  function clave(fase, numero) {
+    return fase + '|' + numero;
+  }
+
+  function idsIguales(p, a, b) {
+    return !!p && (
+      (p.local_id === a && p.visitante_id === b) ||
+      (p.local_id === b && p.visitante_id === a)
+    );
+  }
+
+  function buscarPartidosPar(aId, bId, base) {
+    if (!aId || !bId) return { ida: null, vuelta: null, extra: null };
+    const ida = Mod.partidos.find(p => !p.es_extra && Number(p.jornada) === base && idsIguales(p, aId, bId)) || null;
+    const vuelta = Mod.partidos.find(p => !p.es_extra && Number(p.jornada) === base + 1 && idsIguales(p, aId, bId)) || null;
+    const extra = Mod.partidos.find(p => p.es_extra === true && idsIguales(p, aId, bId)) || null;
+    return { ida, vuelta, extra };
+  }
+
+  function golesDeCara(p, id) {
+    if (!p || !id || p.estado === 'pendiente') return null;
+    if (p.local_id === id) return GL.resultado(p).gf;
+    if (p.visitante_id === id) return GL.resultado(p).gc;
+    return null;
+  }
+
+  function infoJugador(id, opciones) {
+    const o = opciones || {};
+    const g = GL.grupoDeJugador(id);
+    const letra = g ? GL.letraGrupo(g) : '';
+    const pos = g ? GL.posicion(id, g.id) : null;
+    return {
+      id,
+      nombre: GL.nombreJugador(id),
+      pais: GL.paisJugador(id),
+      grupo: letra,
+      pos,
+      meta: pos ? ordinal(pos) + ' Grupo ' + letra : (letra ? 'Grupo ' + letra : ''),
+      directo: !!o.directo,
+      origen: o.origen || '',
+      pendiente: false
+    };
+  }
+
+  function slotPendiente(label, opciones) {
+    const o = opciones || {};
+    return {
+      id: null,
+      nombre: label,
+      label,
+      pais: '',
+      grupo: '',
+      pos: null,
+      meta: o.meta || 'Pendiente de la ronda anterior',
+      directo: false,
+      origen: o.origen || '',
+      pendiente: true
+    };
+  }
+
+  function idSeed(seeds, def) {
+    const lista = seeds && seeds[def.g] ? seeds[def.g] : [];
+    return lista[def.pos - 1] || null;
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* RESOLUCIÓN DEPORTIVA                                                */
+  /* ------------------------------------------------------------------ */
   /**
-   * Construye el modelo completo de un cruce a partir de sus partidos.
-   * @param {object} ida       - Partido de ida (local = equipo A).
-   * @param {object|null} vuelta - Partido de vuelta (local = equipo B).
-   * @param {object|null} extra  - Partido extra independiente (es_extra=true).
-   * @param {string} fase      - Clave de fase ('previa'|'cuartos'|'semis'|'final').
-   * @param {number} numero    - Índice del cruce dentro de la ronda (0-based).
-   * @returns {object} Modelo completo del cruce.
+   * Resuelve un cruce por identidad de jugador. No asume que el local de
+   * la ida sea «a»: la base puede guardar la ida con el orden invertido.
+   * @returns {object} campos de marcador, desempate y ganador.
    */
-  function construirCruce(ida, vuelta, extra, fase, numero) {
-    const a = ida.local_id;    // Equipo A: local en la ida
-    const b = ida.visitante_id; // Equipo B: visitante en la ida
+  function calcularResultadoCruce(aId, bId, ida, vuelta, extra) {
+    const idaJugada = esJugado(ida);
+    const vueltaJugada = esJugado(vuelta);
+    const completo = idaJugada && vueltaJugada;
 
-    const idaJugada   = ida   && ida.estado   !== 'pendiente';
-    const vueltaJugada = vuelta && vuelta.estado !== 'pendiente';
-    const completo    = idaJugada && vueltaJugada;
+    const idaA = golesDeCara(ida, aId);
+    const idaB = golesDeCara(ida, bId);
+    const vueltaA = golesDeCara(vuelta, aId);
+    const vueltaB = golesDeCara(vuelta, bId);
 
-    // Marcador global: suma de goles REALES de ambos partidos.
-    // gl.golesReales() devuelve {gf:0,gc:0} para partidos administrativos,
-    // pero en eliminatorias solo deberían existir partidos 'jugado'.
-    // Se usa GL.resultado() para obtener el marcador oficial del partido.
-    let globalA = 0, globalB = 0, golesVisitaA = 0, golesVisitaB = 0;
-    if (idaJugada) {
-      const r1 = GL.resultado(ida);
-      globalA    += r1.gf;  // Goles de A en su casa (ida)
-      globalB    += r1.gc;  // Goles de B en casa ajena (ida) → goles de visita de B
-      golesVisitaB += r1.gc; // B anotó de visita en la ida
-    }
-    if (vueltaJugada) {
-      const r2 = GL.resultado(vuelta);
-      // En la vuelta: local=B, visitante=A
-      globalB    += r2.gf;  // Goles de B en su casa (vuelta)
-      globalA    += r2.gc;  // Goles de A en casa ajena (vuelta) → goles de visita de A
-      golesVisitaA += r2.gc; // A anotó de visita en la vuelta
-    }
+    const globalA = (idaA || 0) + (vueltaA || 0);
+    const globalB = (idaB || 0) + (vueltaB || 0);
 
-    // Desempate y ganador
+    const golesVisitaA =
+      (idaJugada && ida.visitante_id === aId ? idaA : 0) +
+      (vueltaJugada && vuelta.visitante_id === aId ? vueltaA : 0);
+    const golesVisitaB =
+      (idaJugada && ida.visitante_id === bId ? idaB : 0) +
+      (vueltaJugada && vuelta.visitante_id === bId ? vueltaB : 0);
+
+    const extraJugado = esJugado(extra);
+    const extraA = extraJugado ? golesDeCara(extra, aId) : null;
+    const extraB = extraJugado ? golesDeCara(extra, bId) : null;
+
     let ganador = null, nota = '', necesitaExtra = false, estadoCruce = 'pendiente';
+
     if (completo) {
       if (globalA > globalB) {
-        ganador = a;
-        nota = '';
-        estadoCruce = 'resuelto';
+        ganador = aId; estadoCruce = 'resuelto';
       } else if (globalB > globalA) {
-        ganador = b;
-        nota = '';
-        estadoCruce = 'resuelto';
+        ganador = bId; estadoCruce = 'resuelto';
       } else if (golesVisitaA > golesVisitaB) {
-        // A marcó más de visita
-        ganador = a;
-        nota = 'Avanza ' + GL.nombreJugador(a) + ' por gol de visita';
-        estadoCruce = 'resuelto_visita';
+        ganador = aId; estadoCruce = 'resuelto_visita';
+        nota = 'Avanza ' + GL.nombreJugador(aId) + ' por gol de visita';
       } else if (golesVisitaB > golesVisitaA) {
-        // B marcó más de visita
-        ganador = b;
-        nota = 'Avanza ' + GL.nombreJugador(b) + ' por gol de visita';
-        estadoCruce = 'resuelto_visita';
-      } else {
-        // Empate total — se requiere partido extra INDEPENDIENTE
-        // No se modifican los marcadores de ida ni vuelta
-        if (extra && extra.estado !== 'pendiente') {
-          const re = GL.resultado(extra);
-          if (re.gf > re.gc) {
-            ganador = extra.local_id;
-            nota = 'Partido extra: ' + re.gf + '-' + re.gc + ' — avanza ' + GL.nombreJugador(extra.local_id);
-          } else if (re.gc > re.gf) {
-            ganador = extra.visitante_id;
-            nota = 'Partido extra: ' + re.gf + '-' + re.gc + ' — avanza ' + GL.nombreJugador(extra.visitante_id);
-          } else {
-            // Empate en el extra: gana el local del partido extra (mejor clasificado)
-            ganador = extra.local_id;
-            nota = 'Partido extra ' + re.gf + '-' + re.gc + ': avanza local (' + GL.nombreJugador(extra.local_id) + ') por mejor posición';
-          }
-          estadoCruce = 'resuelto_extra';
+        ganador = bId; estadoCruce = 'resuelto_visita';
+        nota = 'Avanza ' + GL.nombreJugador(bId) + ' por gol de visita';
+      } else if (extraJugado) {
+        if (extraA > extraB) {
+          ganador = aId;
+          nota = 'Partido extra ' + extraA + '-' + extraB + ' — avanza ' + GL.nombreJugador(aId);
+        } else if (extraB > extraA) {
+          ganador = bId;
+          nota = 'Partido extra ' + extraA + '-' + extraB + ' — avanza ' + GL.nombreJugador(bId);
         } else {
-          necesitaExtra = true;
-          estadoCruce   = 'necesita_extra';
-          nota = 'Empate total — se requiere partido extra';
+          // Empate en el extra: gana el local (mejor clasificado en fase regular)
+          ganador = extra.local_id;
+          nota = 'Partido extra ' + extraA + '-' + extraB + ' — avanza ' +
+            GL.nombreJugador(extra.local_id) + ' por mejor clasificación';
         }
+        estadoCruce = 'resuelto_extra';
+      } else {
+        necesitaExtra = true;
+        estadoCruce = 'necesita_extra';
+        nota = 'Empate global y de goles de visita — se requiere partido extra';
       }
     } else if (idaJugada) {
       estadoCruce = 'ida_jugada';
+    } else if (vueltaJugada) {
+      estadoCruce = 'vuelta_jugada';
     }
 
+    const parcial = idaJugada || vueltaJugada;
     return {
-      // Identificación
-      fase,
-      numero,
-      // Equipos
-      a,       // Equipo A: local en la ida
-      b,       // Equipo B: visitante en la ida
-      // Partidos
-      ida,
-      vuelta,
-      extra,   // Partido independiente, nunca altera ida/vuelta
-      // Marcador global (calculado a partir de ida+vuelta)
-      globalA,
-      globalB,
-      textoGlobal: completo ? globalA + ' - ' + globalB : '—',
-      // Goles de visita (para aplicar el desempate)
-      golesVisitaA,
-      golesVisitaB,
-      // Estado y resolución
-      completo,
+      idaJugada, vueltaJugada, completo,
+      idaA, idaB, vueltaA, vueltaB,
+      globalA, globalB,
+      golesVisitaA, golesVisitaB,
+      textoIda: idaJugada ? idaA + ' - ' + idaB : '—',
+      textoVuelta: vueltaJugada ? vueltaA + ' - ' + vueltaB : '—',
+      textoGlobal: parcial ? globalA + ' - ' + globalB : '—',
+      parcial,
+      extraA, extraB, extraJugado,
       necesitaExtra,
       ganador,
       nota,
-      estadoCruce  // 'pendiente'|'ida_jugada'|'necesita_extra'|'resuelto'|'resuelto_visita'|'resuelto_extra'
+      estadoCruce
     };
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* MODELO OFICIAL                                                      */
+  /* ------------------------------------------------------------------ */
+  function construirCruce(fase, numero, oficial, slotA, slotB, opciones) {
+    const o = opciones || {};
+    const base = BASE[fase];
+    const aId = slotA && slotA.id ? slotA.id : null;
+    const bId = slotB && slotB.id ? slotB.id : null;
+
+    let { ida, vuelta, extra } = buscarPartidosPar(aId, bId, base);
+
+    /* Compatibilidad segura: si una ronda posterior ya existe pero fue
+       generada con otro orden, se conserva el registro real usando como
+       ancla el clasificado directo (solo cuartos). Nunca se inventan
+       participantes ni se reescribe la base. */
+    if (!ida && fase !== 'previa' && aId) {
+      const cand = Mod.partidos.find(p => !p.es_extra && Number(p.jornada) === base &&
+        (p.local_id === aId || p.visitante_id === aId));
+      if (cand) {
+        ida = cand;
+        const rivalId = cand.local_id === aId ? cand.visitante_id : cand.local_id;
+        if (slotA && slotA.id === aId) slotB = infoJugador(rivalId);
+        else slotA = infoJugador(rivalId);
+        const otro = buscarPartidosPar(slotA.id, slotB.id, base);
+        vuelta = otro.vuelta;
+        extra = otro.extra;
+      }
+    }
+
+    const res = calcularResultadoCruce(
+      slotA && slotA.id ? slotA.id : null,
+      slotB && slotB.id ? slotB.id : null,
+      ida, vuelta, extra);
+
+    return Object.assign({
+      fase,
+      numero,
+      key: clave(fase, numero),
+      oficial,
+      etiqueta: fase === 'final' ? 'GRAN FINAL'
+        : fase === 'semis' ? 'SEMIFINAL ' + (numero + 1)
+        : fase === 'cuartos' ? 'CUARTOS ' + (numero + 1)
+        : 'PARTIDA ' + (numero + 1),
+      corto: fase === 'previa' ? 'P' + (numero + 1)
+        : fase === 'cuartos' ? 'Q' + (numero + 1)
+        : fase === 'semis' ? 'S' + (numero + 1) : 'F',
+      a: slotA,
+      b: slotB,
+      ida,
+      vuelta,
+      extra,
+      generado: !!(ida || vuelta),
+      directo: !!o.directo,
+      feeds: []
+    }, res);
   }
 
   function calcularSeeds() {
     const grupos = GL.grupos();
     const out = {};
     grupos.forEach(g => {
-      const ids = new Set((GL.ctx.miembros || []).filter(m => m.grupo_id === g.id).map(m => m.jugador_id));
-      out[GL.letraGrupo(g)] = GL.clasificacion(g.id).filter(c => ids.has(c.jugador_id)).slice(0, 6).map(c => c.jugador_id);
+      const ids = new Set((GL.ctx.miembros || [])
+        .filter(m => m.grupo_id === g.id).map(m => m.jugador_id));
+      out[GL.letraGrupo(g)] = GL.clasificacion(g.id)
+        .filter(c => ids.has(c.jugador_id))
+        .slice(0, 6)
+        .map(c => c.jugador_id);
     });
     return out;
   }
 
-  function partidosDe(base) {
-    return Mod.partidos.filter(p => Number(p.jornada) === base || Number(p.jornada) === base + 1);
+  function construirModelo() {
+    const seeds = Mod.seeds || calcularSeeds();
+    const modelo = {
+      seeds,
+      playin: [],
+      cuartos: [],
+      semis: [],
+      final: [],
+      todos: [],
+      campeon: null,
+      tercero: null,
+      estado: ''
+    };
+
+    const porOficial = {};
+
+    OFICIAL_PLAYIN.forEach((def, i) => {
+      const aId = idSeed(seeds, def.a);
+      const bId = idSeed(seeds, def.b);
+      const slotA = aId
+        ? infoJugador(aId)
+        : slotPendiente('Clasificado por definir', { meta: 'Revisá la tabla del grupo ' + def.a.g });
+      const slotB = bId
+        ? infoJugador(bId)
+        : slotPendiente('Clasificado por definir', { meta: 'Revisá la tabla del grupo ' + def.b.g });
+      const tie = construirCruce('previa', i, def.id, slotA, slotB);
+      porOficial[def.id] = tie;
+      modelo.playin.push(tie);
+    });
+
+    OFICIAL_CUARTOS.forEach((def, i) => {
+      const directId = idSeed(seeds, def.direct);
+      const origen = porOficial[def.from];
+      const slotA = directId
+        ? infoJugador(directId, { directo: true })
+        : slotPendiente('Clasificado por definir', { meta: 'Revisá la tabla del grupo ' + def.direct.g });
+      const slotB = origen && origen.ganador
+        ? infoJugador(origen.ganador, { origen: 'Ganador ' + nombrePartida(def.from) })
+        : slotPendiente('Ganador ' + nombrePartida(def.from), {
+            meta: 'Pendiente de ' + nombrePartida(def.from),
+            origen: def.from
+          });
+      const tie = construirCruce('cuartos', i, def.id, slotA, slotB, { directo: true });
+      tie.directoDef = def.direct;
+      tie.feeds = [porOficial[def.from].key];
+      porOficial[def.id] = tie;
+      modelo.cuartos.push(tie);
+    });
+
+    OFICIAL_SEMIS.forEach((def, i) => {
+      const q1 = porOficial[def.from[0]];
+      const q2 = porOficial[def.from[1]];
+      const slotA = q1 && q1.ganador
+        ? infoJugador(q1.ganador, { origen: 'Ganador ' + nombreCuarto(def.from[0]) })
+        : slotPendiente('Ganador ' + nombreCuarto(def.from[0]), { meta: 'Pendiente de Cuartos' });
+      const slotB = q2 && q2.ganador
+        ? infoJugador(q2.ganador, { origen: 'Ganador ' + nombreCuarto(def.from[1]) })
+        : slotPendiente('Ganador ' + nombreCuarto(def.from[1]), { meta: 'Pendiente de Cuartos' });
+      const tie = construirCruce('semis', i, def.id, slotA, slotB);
+      tie.feeds = [q1.key, q2.key];
+      porOficial[def.id] = tie;
+      modelo.semis.push(tie);
+    });
+
+    OFICIAL_FINAL.forEach((def, i) => {
+      const s1 = porOficial[def.from[0]];
+      const s2 = porOficial[def.from[1]];
+      const slotA = s1 && s1.ganador
+        ? infoJugador(s1.ganador, { origen: 'Ganador ' + nombreSemi(def.from[0]) })
+        : slotPendiente('Ganador ' + nombreSemi(def.from[0]), { meta: 'Pendiente de Semifinales' });
+      const slotB = s2 && s2.ganador
+        ? infoJugador(s2.ganador, { origen: 'Ganador ' + nombreSemi(def.from[1]) })
+        : slotPendiente('Ganador ' + nombreSemi(def.from[1]), { meta: 'Pendiente de Semifinales' });
+      const tie = construirCruce('final', i, def.id, slotA, slotB);
+      tie.feeds = [s1.key, s2.key];
+      porOficial[def.id] = tie;
+      modelo.final.push(tie);
+    });
+
+    modelo.todos = [].concat(modelo.playin, modelo.cuartos, modelo.semis, modelo.final);
+    modelo.campeon = modelo.final[0] ? modelo.final[0].ganador : null;
+    modelo.tercero = calcularTercero(modelo);
+    modelo.estado = estadoGeneral(modelo);
+    return modelo;
   }
 
-  function crucesDe(base) {
-    const ida = Mod.partidos.filter(p => Number(p.jornada) === base && !p.es_extra);
-    return ida.map((p, i) => {
-      const vuelta = Mod.partidos.find(v =>
-        Number(v.jornada) === base + 1 &&
-        v.local_id === p.visitante_id && v.visitante_id === p.local_id &&
-        !v.es_extra);
-      // El partido extra tiene es_extra=true y es un partido independiente.
-      // Su marcador NUNCA se traslada a ida o vuelta.
-      const extra = Mod.partidos.find(v =>
-        v.es_extra === true &&
-        ((v.local_id === p.local_id    && v.visitante_id === p.visitante_id) ||
-         (v.local_id === p.visitante_id && v.visitante_id === p.local_id)));
-      const fase = Object.entries(BASE).find(([, v]) => v === base)?.[0] || 'previa';
-      return construirCruce(p, vuelta || null, extra || null, fase, i);
+  function estadoGeneral(m) {
+    if (!m || !m.playin || !m.playin.some(t => t.ida || t.vuelta)) return 'Sin generar';
+    if (m.final[0] && m.final[0].ganador) return 'Completa';
+    if (m.semis.length && m.semis.every(t => t.ganador)) return 'Final en curso';
+    if (m.cuartos.length && m.cuartos.every(t => t.ganador)) return 'Semifinales';
+    if (m.playin.length && m.playin.every(t => t.ganador)) return 'Cuartos';
+    return 'Play-In';
+  }
+
+  function calcularTercero(m) {
+    const perdedores = m.semis.map(c => {
+      if (!c.ganador || !c.a || !c.b || !c.a.id || !c.b.id) return null;
+      return c.ganador === c.a.id ? c.b.id : c.a.id;
+    }).filter(Boolean);
+    if (perdedores.length < 2) return null;
+    const pts = id => {
+      const f = GL.clasificacion().find(x => x.jugador_id === id);
+      return f ? (f.pts || 0) * 1000 + (f.dif || 0) * 10 + (f.gf || 0) : 0;
+    };
+    return perdedores.sort((a, b) => pts(b) - pts(a))[0];
+  }
+
+  /* Plan determinista de la siguiente ronda, según el cuadro oficial.
+     Devuelve { fase, cruces } o { error } sin tocar la base. */
+  function planificarSiguiente(modelo, seeds) {
+    const hay = t => !!(t.ida || t.vuelta);
+    if (!modelo.playin.some(hay)) {
+      return {
+        fase: 'previa',
+        cruces: OFICIAL_PLAYIN.map(def => [idSeed(seeds, def.a), idSeed(seeds, def.b)])
+      };
+    }
+    if (!modelo.playin.every(t => t.ganador)) {
+      return { error: 'Completá todos los resultados del Play-In (incluidos los partidos extra) para generar Cuartos.' };
+    }
+    if (!modelo.cuartos.some(hay)) {
+      return {
+        fase: 'cuartos',
+        cruces: OFICIAL_CUARTOS.map(def => [
+          idSeed(seeds, def.direct),
+          modelo.playin.find(t => t.oficial === def.from).ganador
+        ])
+      };
+    }
+    if (!modelo.cuartos.every(t => t.ganador)) {
+      return { error: 'Completá todos los resultados de Cuartos (incluidos los partidos extra) para generar Semifinales.' };
+    }
+    if (!modelo.semis.some(hay)) {
+      return {
+        fase: 'semis',
+        cruces: [
+          [modelo.cuartos[0].ganador, modelo.cuartos[1].ganador],
+          [modelo.cuartos[2].ganador, modelo.cuartos[3].ganador]
+        ]
+      };
+    }
+    if (!modelo.semis.every(t => t.ganador)) {
+      return { error: 'Completá todos los resultados de Semifinales (incluidos los partidos extra) para generar la Gran Final.' };
+    }
+    if (!modelo.final.some(hay)) {
+      return {
+        fase: 'final',
+        cruces: [[modelo.semis[0].ganador, modelo.semis[1].ganador]]
+      };
+    }
+    return { error: 'El cuadro ya está completo. No hay más rondas para generar.' };
+  }
+
+  function construirFilas(fase, cruces, gid, torneoId) {
+    const base = BASE[fase];
+    const rows = [];
+    cruces.forEach(([a, b]) => {
+      if (!a || !b) return;
+      rows.push({
+        torneo_id: torneoId, grupo_id: gid, jornada: base,
+        local_id: a, visitante_id: b,
+        goles_local: 0, goles_visitante: 0, estado: 'pendiente'
+      });
+      rows.push({
+        torneo_id: torneoId, grupo_id: gid, jornada: base + 1,
+        local_id: b, visitante_id: a,
+        goles_local: 0, goles_visitante: 0, estado: 'pendiente'
+      });
     });
+    return rows;
+  }
+
+  function partidosDe(base) {
+    return Mod.partidos.filter(p => !p.es_extra &&
+      (Number(p.jornada) === base || Number(p.jornada) === base + 1));
   }
 
   function existeRondaPosterior(fase) {
-    const orden = ['previa', 'cuartos', 'semis', 'final'];
-    const idx = orden.indexOf(fase);
-    for (let i = idx + 1; i < orden.length; i++) {
-      if (partidosDe(BASE[orden[i]]).length) return true;
+    const idx = ORDEN.indexOf(fase);
+    for (let i = idx + 1; i < ORDEN.length; i++) {
+      if (partidosDe(BASE[ORDEN[i]]).length) return true;
     }
     return false;
   }
 
-  function ganadores(base) {
-    return crucesDe(base).map(c => c.ganador).filter(Boolean);
+  /* ------------------------------------------------------------------ */
+  /* RENDER DEL BRACKET                                                  */
+  /* ------------------------------------------------------------------ */
+  function banderaImg(pais, nombre, clase) {
+    const url = GL.banderaUrl(pais);
+    if (!url) return '<span class="' + esc(clase || 'br-flag') + ' br-flag-ghost">?</span>';
+    return '<img class="' + esc(clase || 'br-flag') + '" src="' + esc(url) +
+      '" alt="' + esc(nombre) + '" loading="lazy">';
   }
 
-  function estadoGeneral() {
-    if (!partidosDe(BASE.previa).length) return 'Sin generar';
-    if (partidosDe(BASE.final).length && ganadores(BASE.final).length) return 'Completa';
-    if (partidosDe(BASE.semis).length && ganadores(BASE.semis).length) return 'Final en curso';
-    if (partidosDe(BASE.cuartos).length && ganadores(BASE.cuartos).length) return 'Semifinales';
-    return 'Ronda previa';
+  function metaSlot(slot) {
+    if (!slot) return '';
+    if (slot.directo) return 'CLASIFICADO — ' + slot.meta + ' · DIRECTO A CUARTOS';
+    return slot.meta + (slot.origen ? ' · ' + slot.origen : '');
+  }
+
+  function htmlSlot(tie, slot, lado) {
+    if (!slot) return '';
+    if (slot.pendiente) {
+      return '<div class="br-team br-team-pending">' +
+        '<span class="br-flag br-flag-ghost">?</span>' +
+        '<span class="br-team-info"><span class="br-team-name">' + esc(slot.nombre) + '</span>' +
+          '<span class="br-team-meta">' + esc(slot.meta) + '</span></span>' +
+        '<span class="br-team-score">—</span>' +
+      '</div>';
+    }
+    const ganador = !!tie.ganador && tie.ganador === slot.id;
+    const marcador = tie.parcial ? (lado === 'a' ? tie.globalA : tie.globalB) : '—';
+    return '<div class="br-team' + (ganador ? ' ganador' : '') + '">' +
+      banderaImg(slot.pais, slot.nombre, 'br-flag') +
+      '<span class="br-team-info"><span class="br-team-name">' +
+        '<span class="br-team-nm">' + esc(slot.nombre) + '</span>' +
+        (ganador ? '<span class="br-qual">' + icono('check', 12) + 'Clasifica</span>' : '') +
+      '</span><span class="br-team-meta">' + esc(metaSlot(slot)) + '</span>' +
+      '</span>' +
+      '<span class="br-team-score' + (tie.parcial && !tie.completo ? ' parcial' : '') +
+        '" title="' + (tie.parcial && !tie.completo ? 'Global parcial' : 'Marcador global') + '">' +
+        marcador + '</span>' +
+    '</div>';
+  }
+
+  function htmlCruce(tie) {
+    const estado = ESTADOS_CRUCE[tie.estadoCruce] || ESTADOS_CRUCE.pendiente;
+    const bloqueado = existeRondaPosterior(tie.fase) ||
+      (tie.extra && tie.extra.estado !== 'pendiente');
+    const esFinal = tie.fase === 'final';
+
+    let acciones = '';
+    if (GL.esAdmin()) {
+      if (tie.ida && tie.vuelta) {
+        if (bloqueado) {
+          acciones = '<button type="button" class="btn sm sec br-accion bloqueada" data-bloqueado="' + esc(tie.key) + '">' +
+            icono('lock', 14) + 'Edición bloqueada</button>';
+        } else {
+          acciones = '<button type="button" class="btn sm sec br-accion" data-editar="' + esc(tie.key) + '">' +
+            icono('pencil', 14) + 'Editar marcador</button>';
+        }
+      } else if (tie.fase !== 'previa') {
+        acciones = '<span class="br-hint">Se genera al resolver la ronda anterior</span>';
+      } else {
+        acciones = '<span class="br-hint">Pendiente de generar</span>';
+      }
+    }
+
+    let extraHtml = '';
+    if (tie.extra && tie.extraJugado) {
+      extraHtml = '<div class="br-extra resuelto">' + icono('zap', 14) +
+        ' Extra independiente: ' + tie.extraA + '-' + tie.extraB + '</div>';
+    } else if (tie.extra) {
+      extraHtml = '<div class="br-extra pendiente">' + icono('zap', 14) +
+        ' Partido extra pendiente de resultado</div>';
+    } else if (tie.necesitaExtra && GL.esAdmin() && tie.a && tie.b && tie.a.id && tie.b.id) {
+      extraHtml = '<button type="button" class="btn sm br-extra-btn" data-extra="' + esc(tie.key) + '">' +
+        icono('plus-circle', 14) + 'Crear partido extra</button>';
+    }
+
+    const notaHtml = tie.nota
+      ? '<div class="br-nota">' + esc(tie.nota) + '</div>' : '';
+
+    return '<article class="br-card' + (esFinal ? ' br-card-final' : '') +
+      (tie.ganador ? ' br-card-resuelto' : '') + '" data-tie="' + esc(tie.key) + '">' +
+      '<header class="br-card-head">' +
+        '<span class="br-card-kicker">' +
+          (esFinal ? icono('trophy', 14) : '') + esc(tie.etiqueta) +
+        '</span>' +
+        '<span class="br-status br-status-' + estado.tono + '">' + esc(estado.texto) + '</span>' +
+      '</header>' +
+      htmlSlot(tie, tie.a, 'a') +
+      htmlSlot(tie, tie.b, 'b') +
+      '<div class="br-legs">' +
+        '<div class="br-leg"><span>Ida</span><b>' + esc(tie.textoIda) + '</b></div>' +
+        '<div class="br-leg"><span>Vuelta</span><b>' + esc(tie.textoVuelta) + '</b></div>' +
+        '<div class="br-leg br-leg-global"><span>Global' +
+          (tie.parcial && !tie.completo ? ' parcial' : '') + '</span><b>' + esc(tie.textoGlobal) + '</b></div>' +
+      '</div>' +
+      notaHtml + extraHtml +
+      (acciones ? '<div class="br-acciones">' + acciones + '</div>' : '') +
+    '</article>';
+  }
+
+  function htmlChampion(modelo) {
+    const campeon = modelo.campeon;
+    const tercero = modelo.tercero;
+    return '<div class="br-podio">' +
+      '<div class="br-campeon' + (campeon ? ' resuelto' : '') + '">' +
+        '<span class="br-campeon-label">' + icono('trophy', 16) + 'Campeón</span>' +
+        '<strong>' + esc(campeon ? GL.nombreJugador(campeon) : 'Por definir') + '</strong>' +
+        '<span class="br-campeon-sub">' +
+          (campeon ? 'Título confirmado' : 'Se define en la Gran Final') +
+        '</span>' +
+      '</div>' +
+      '<div class="br-tercero"><span>Tercer lugar</span><b>' +
+        esc(tercero ? GL.nombreJugador(tercero) : 'Por definir') + '</b></div>' +
+    '</div>';
+  }
+
+  function htmlBracket(modelo) {
+    const columnas = FASES.map(f => {
+      const ties = modelo[f.key === 'previa' ? 'playin' : f.key] || [];
+      return '<section class="br-round' + (f.key === 'final' ? ' br-round-final' : '') +
+        '" data-round="' + f.key + '">' +
+        '<header class="br-round-head">' +
+          '<span class="br-round-num">' + esc(f.numero) + '</span>' +
+          '<div><h3>' + esc(f.titulo) + '</h3><p>' + esc(f.subtitulo) + '</p></div>' +
+        '</header>' +
+        '<div class="br-round-body">' +
+          ties.map(htmlCruce).join('') +
+          (f.key === 'final' ? htmlChampion(modelo) : '') +
+        '</div>' +
+      '</section>';
+    }).join('');
+
+    return '<div class="br-wrap">' +
+      '<div class="br-scroll">' +
+        '<div class="br-canvas" id="br-canvas">' +
+          '<svg class="br-links" id="br-links" aria-hidden="true"></svg>' +
+          columnas +
+        '</div>' +
+      '</div>' +
+      '<p class="br-leyenda">' + icono('git-merge', 14) +
+        ' Las líneas muestran el camino real hacia la Gran Final. Los clasificados directos ya ocupan su lugar en Cuartos.</p>' +
+    '</div>';
+  }
+
+  function dibujarConectores(root) {
+    const canvas = root && root.querySelector ? root.querySelector('#br-canvas') : null;
+    const svg = root && root.querySelector ? root.querySelector('#br-links') : null;
+    if (!canvas || !svg) return;
+    const modelo = Mod.modelo;
+    if (!modelo) return;
+    const w = canvas.offsetWidth, h = canvas.offsetHeight;
+    if (!w || !h) return;
+    const rectC = canvas.getBoundingClientRect();
+    const cards = {};
+    canvas.querySelectorAll('[data-tie]').forEach(c => { cards[c.dataset.tie] = c; });
+    const piezas = [];
+    modelo.todos.forEach(tie => {
+      (tie.feeds || []).forEach(fk => {
+        const src = cards[fk], dst = cards[tie.key];
+        if (!src || !dst) return;
+        const sr = src.getBoundingClientRect();
+        const dr = dst.getBoundingClientRect();
+        const x1 = sr.right - rectC.left;
+        const y1 = sr.top + sr.height / 2 - rectC.top;
+        const x2 = dr.left - rectC.left;
+        const y2 = dr.top + dr.height / 2 - rectC.top;
+        const mid = x1 + (x2 - x1) / 2;
+        piezas.push('<path d="M' + x1 + ' ' + y1 + ' H' + mid + ' V' + y2 + ' H' + x2 + '"/>');
+        piezas.push('<circle cx="' + x1 + '" cy="' + y1 + '" r="2.5"/>');
+        piezas.push('<circle cx="' + x2 + '" cy="' + y2 + '" r="2.5"/>');
+      });
+    });
+    svg.setAttribute('viewBox', '0 0 ' + w + ' ' + h);
+    svg.setAttribute('width', w);
+    svg.setAttribute('height', h);
+    svg.innerHTML = piezas.join('');
+  }
+
+  function programarConectores(root) {
+    if (_resizeListener) { window.removeEventListener('resize', _resizeListener); _resizeListener = null; }
+    if (_resizeObserver) { try { _resizeObserver.disconnect(); } catch (e) {} _resizeObserver = null; }
+    const dibujar = () => dibujarConectores(root);
+    _resizeListener = dibujar;
+    window.addEventListener('resize', dibujar);
+    const canvas = root.querySelector ? root.querySelector('#br-canvas') : null;
+    if (canvas && typeof ResizeObserver !== 'undefined') {
+      _resizeObserver = new ResizeObserver(dibujar);
+      _resizeObserver.observe(canvas);
+    }
+    requestAnimationFrame(() => requestAnimationFrame(dibujar));
+    setTimeout(dibujar, 250);
+  }
+
+  function buscarCruce(key) {
+    return (Mod.modelo && Mod.modelo.todos || []).find(t => t.key === key) || null;
+  }
+
+  function enlazarBracket(root) {
+    root.querySelectorAll('[data-editar]').forEach(b => b.addEventListener('click', () => {
+      const tie = buscarCruce(b.dataset.editar);
+      if (tie) modalEditarCruce(tie, root);
+    }));
+    root.querySelectorAll('[data-bloqueado]').forEach(b => b.addEventListener('click', () => {
+      GL.abrirModal({
+        titulo: 'Edición bloqueada',
+        cuerpo: '<p class="modal-texto">Esta ronda ya tiene rondas posteriores generadas. ' +
+          'Editar sus marcadores afectaría los cruces siguientes.</p>' +
+          '<p class="modal-texto">Si necesitás corregir un error, eliminá manualmente las rondas posteriores en Supabase y luego regeneralas desde el sistema.</p>',
+        acciones: '<button type="button" class="btn sec" data-cerrar>Entendido</button>'
+      });
+    }));
+    root.querySelectorAll('[data-extra]').forEach(b => b.addEventListener('click', () => {
+      const tie = buscarCruce(b.dataset.extra);
+      if (tie) generarPartidoExtra(tie, root);
+    }));
+  }
+
+  async function exportarBracket(root) {
+    try {
+      const partidos = (await GL.partidos({ torneo_id: GL.torneoId() }))
+        .filter(p => Number(p.jornada) >= BASE.previa);
+      Mod.partidos = partidos;
+      Mod.seeds = calcularSeeds();
+      const modelo = construirModelo();
+      if (typeof GL.exportarEliminatorias !== 'function') {
+        GL.notificar('La exportación de eliminatorias no está disponible.', 'error'); return;
+      }
+      await GL.exportarEliminatorias(modelo, 'GOATS_Eliminatorias');
+    } catch (e) {
+      GL.notificar(GL.mensaje(e, 'exportar', 'las eliminatorias'), 'error');
+    }
   }
 
   /* ------------------------------------------------------------------ */
-  /* GENERAR PARTIDO EXTRA                                               */
+  /* PARTIDO EXTRA                                                       */
   /* ------------------------------------------------------------------ */
   async function generarPartidoExtra(cruce, root) {
     if (!(await GL.asegurarAdmin(root))) return;
+    if (!cruce || !cruce.a || !cruce.b || !cruce.a.id || !cruce.b.id) {
+      GL.notificar('El cruce todavía no tiene ambos jugadores definidos.', 'advertencia'); return;
+    }
     if (cruce.extra) { GL.notificar('Ya existe un partido extra para este cruce.', 'advertencia'); return; }
     if (!cruce.necesitaExtra) { GL.notificar('Este cruce no requiere partido extra.', 'advertencia'); return; }
     const gid = GL.grupos()[0] && GL.grupos()[0].id;
@@ -263,13 +841,10 @@
       const f = GL.clasificacion().find(x => x.jugador_id === id);
       return f ? (f.pts || 0) * 1000 + (f.dif || 0) * 10 + (f.gf || 0) : 0;
     };
-    const localExtra = pts(cruce.a) >= pts(cruce.b) ? cruce.a : cruce.b;
-    const visitanteExtra = localExtra === cruce.a ? cruce.b : cruce.a;
-
-    // El partido extra usa su propia numeración: nunca solapa con las rondas 23–30.
+    const localExtra = pts(cruce.a.id) >= pts(cruce.b.id) ? cruce.a.id : cruce.b.id;
+    const visitanteExtra = localExtra === cruce.a.id ? cruce.b.id : cruce.a.id;
     const jornadaExtra = jornadaExtraPara(cruce.fase, cruce.numero);
 
-    // Verificar que no exista ya
     const { data: yaExiste } = await sb.from('partidos').select('id')
       .eq('torneo_id', GL.torneo().id).eq('jornada', jornadaExtra)
       .eq('local_id', localExtra).eq('visitante_id', visitanteExtra).eq('es_extra', true).limit(1);
@@ -287,248 +862,157 @@
     });
     if (error) { GL.notificar(GL.mensaje(error, 'guardar', 'las eliminatorias'), 'error'); return; }
     GL.notificar(
-      'Partido extra creado. ' + GL.nombreJugador(localExtra) + ' juega de local (mejor clasificado en fase regular).',
-      'exito');
+      'Partido extra creado. ' + GL.nombreJugador(localExtra) +
+      ' juega de local (mejor clasificado en fase regular).', 'exito');
     Mod.render(root);
-  }
-
-  /* ------------------------------------------------------------------ */
-  /* RENDER DEL BRACKET                                                  */
-  /* ------------------------------------------------------------------ */
-  function pintar(root) {
-    const cont = root.querySelector('#contenido-bracket');
-    if (!partidosDe(BASE.previa).length) {
-      cont.innerHTML = GL.vacio(
-        'Todavía no se generó el bracket. El administrador debe cargar los 6 clasificados por grupo y generar la ronda previa.',
-        'git-merge',
-        GL.esAdmin() ? '<button type="button" class="btn mt" data-gen2>' + icono('sparkles', 16) + 'Generar ronda previa</button>' : null);
-      const b = cont.querySelector('[data-gen2]');
-      if (b) b.addEventListener('click', () => generarSiguiente(root));
-      iniciarIconos(); return;
-    }
-    const columnas = FASES.map(f => {
-      const cruces = crucesDe(BASE[f.key]);
-      return '<div class="bracket-col"><h3>' + esc(f.titulo) + '</h3>' +
-        (cruces.length ? cruces.map((c, i) => htmlCruce(c, i)).join('') :
-          '<div class="bracket-cruce"><p class="vacio-mensaje">Pendiente de ronda anterior</p></div>') +
-        '</div>';
-    }).join('');
-    const campeon = ganadores(BASE.final)[0];
-    const tercero = calcularTercero();
-    cont.innerHTML =
-      '<div class="bracket">' +
-        '<svg class="bracket-svg" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="M23 10 H27 M23 30 H27 M48 12 H52 M48 38 H52 M73 25 H77"/></svg>' +
-        columnas +
-        '<div class="bracket-col"><h3>Campeón</h3>' +
-          '<div class="bracket-cruce" style="border-color:rgba(245,197,24,.5);text-align:center;padding:18px 8px">' +
-            icono('trophy', 32, 'dorado') +
-            '<div style="font-family:var(--gl-font-sans);font-size:18px;font-weight:700;margin-top:6px">' +
-              esc(campeon ? GL.nombreJugador(campeon) : 'Por definir') + '</div></div>' +
-          '<div class="bracket-cruce" style="text-align:center"><small class="muted">Tercer lugar</small>' +
-            '<div style="font-family:var(--gl-font-sans);font-weight:700;color:var(--accent-gold)">' +
-              esc(tercero ? GL.nombreJugador(tercero) : 'Por definir') + '</div></div>' +
-        '</div>' +
-      '</div>';
-
-    cont.querySelectorAll('[data-editar-cruce]').forEach(b => b.addEventListener('click', () => {
-      const [base, idx] = b.dataset.editarCruce.split('|').map(Number);
-      modalEditarCruce(crucesDe(base)[idx], root);
-    }));
-    cont.querySelectorAll('[data-editar-cruce-bloqueado]').forEach(b => b.addEventListener('click', () => {
-      GL.abrirModal({
-        titulo: 'Edición bloqueada',
-        cuerpo: '<p class="modal-texto">Esta ronda ya tiene rondas posteriores generadas. ' +
-          'Editar sus marcadores afectaría los cruces siguientes.</p>' +
-          '<p class="modal-texto">Si necesitás corregir un error, eliminá manualmente las rondas posteriores en Supabase y luego regeneralas desde el sistema.</p>',
-        acciones: '<button type="button" class="btn sec" data-cerrar>Entendido</button>'
-      });
-    }));
-    cont.querySelectorAll('[data-generar-extra]').forEach(b => b.addEventListener('click', () => {
-      const [base, idx] = b.dataset.generarExtra.split('|').map(Number);
-      generarPartidoExtra(crucesDe(base)[idx], root);
-    }));
-    iniciarIconos();
-  }
-
-  function htmlCruce(c, idx) {
-    const hayRondaPosterior = existeRondaPosterior(c.fase);
-    const fila = (id, goles, esGanador) =>
-      '<div class="lado ' + (esGanador ? 'ganador' : '') + '"><span>' + esc(GL.nombreJugador(id)) + '</span>' +
-      '<b>' + (c.completo ? goles : '—') + '</b></div>';
-
-    // Detalles del partido extra (es un partido independiente)
-    let extraHtml = '';
-    if (c.extra && c.extra.estado !== 'pendiente') {
-      const re = GL.resultado(c.extra);
-      extraHtml = '<div style="font-size:10px;color:var(--accent-blue);margin-top:4px">' +
-        icono('zap', 14) + ' Partido extra: ' + re.gf + '-' + re.gc + '</div>';
-    } else if (c.necesitaExtra && GL.esAdmin() && !c.extra) {
-      extraHtml = '<button type="button" class="btn sm mt" style="width:100%" data-generar-extra="' +
-        BASE[c.fase] + '|' + idx + '">' + icono('plus-circle', 14) + 'Crear partido extra</button>';
-    } else if (c.necesitaExtra && c.extra) {
-      extraHtml = '<div style="font-size:10px;color:var(--accent-gold);margin-top:4px">Partido extra pendiente de resultado.</div>';
-    }
-
-    // Botón de edición con validación estricta
-    let btnEditar = '';
-    if (GL.esAdmin()) {
-      if (hayRondaPosterior) {
-        btnEditar = '<button type="button" class="btn sm sec mt" style="width:100%;opacity:.5" data-editar-cruce-bloqueado="' +
-          BASE[c.fase] + '|' + idx + '">' + icono('lock', 14) + 'Edición bloqueada</button>';
-      } else if (c.extra && c.extra.estado !== 'pendiente') {
-        // Si el partido extra ya se jugó, bloquear edición de ida/vuelta
-        btnEditar = '<button type="button" class="btn sm sec mt" style="width:100%;opacity:.5" data-editar-cruce-bloqueado="' +
-          BASE[c.fase] + '|' + idx + '">' + icono('lock', 14) + 'Extra resuelto — bloqueado</button>';
-      } else {
-        btnEditar = '<button type="button" class="btn sm sec mt" style="width:100%" data-editar-cruce="' +
-          BASE[c.fase] + '|' + idx + '">' + icono('pencil', 14) + 'Editar marcador</button>';
-      }
-    }
-
-    // Nota de desempate (gol de visita o extra)
-    const notaHtml = c.nota
-      ? '<div style="font-size:10px;color:var(--accent-gold);margin-top:4px">' + esc(c.nota) + '</div>'
-      : '';
-
-    return '<div class="bracket-cruce">' +
-      fila(c.a, c.globalA, c.ganador === c.a) +
-      fila(c.b, c.globalB, c.ganador === c.b) +
-      '<div class="pies">' +
-        '<span>Ida ' + (c.ida && c.ida.estado !== 'pendiente' ? GL.resultado(c.ida).texto : '—') +
-          ' · Vuelta ' + (c.vuelta && c.vuelta.estado !== 'pendiente' ? GL.resultado(c.vuelta).texto : '—') + '</span>' +
-        '<span class="global">' + esc(c.textoGlobal) + '</span>' +
-      '</div>' +
-      notaHtml + extraHtml + btnEditar +
-      '</div>';
-  }
-
-  function calcularTercero() {
-    const semis = crucesDe(BASE.semis);
-    if (semis.length < 2) return null;
-    const perdedores = semis.map(c => {
-      if (!c.completo || !c.ganador) return null;
-      return c.ganador === c.a ? c.b : c.a;
-    }).filter(Boolean);
-    if (perdedores.length < 2) return null;
-    const pts = id => {
-      const f = GL.clasificacion().find(x => x.jugador_id === id);
-      return f ? (f.pts || 0) * 1000 + (f.dif || 0) * 10 + (f.gf || 0) : 0;
-    };
-    return perdedores.sort((a, b) => pts(b) - pts(a))[0];
   }
 
   /* ------------------------------------------------------------------ */
   /* MODAL EDITAR CRUCE                                                  */
   /* ------------------------------------------------------------------ */
+  function estadoAviso(p, nombre) {
+    if (p && p.estado !== 'pendiente' && p.estado !== 'jugado') {
+      return '<p class="modal-texto ec-aviso">' + icono('triangle-alert', 14) +
+        ' El partido de ' + nombre + ' tiene estado "' +
+        (ESTADOS_PARTIDO[p.estado] ? ESTADOS_PARTIDO[p.estado].label : p.estado) +
+        '". Al guardar pasará a "Jugado" con el marcador que ingreses.</p>';
+    }
+    return '';
+  }
+
   function modalEditarCruce(c, root) {
     if (!c) { GL.notificar('Cruce no encontrado.', 'error'); return; }
-    if (!c.vuelta) { GL.notificar('Primero generá la vuelta de este cruce.', 'advertencia'); return; }
-
-    // Validación estricta: no editar si hay ronda posterior
+    if (!c.ida || !c.vuelta) { GL.notificar('Primero generá la ida y la vuelta de este cruce.', 'advertencia'); return; }
     if (existeRondaPosterior(c.fase)) {
       GL.notificar('No podés editar esta ronda: ya existen rondas posteriores generadas.', 'advertencia'); return;
     }
-    // Validación estricta: no editar si el partido extra ya fue resuelto
     if (c.extra && c.extra.estado !== 'pendiente') {
       GL.notificar('No podés editar ida/vuelta: el partido extra de este cruce ya tiene resultado registrado.', 'advertencia'); return;
     }
 
-    // Aviso si alguno de los partidos tenía estado administrativo previo
-    const estadoAviso = (p, nombre) => {
-      if (p && p.estado !== 'pendiente' && p.estado !== 'jugado') {
-        return '<p class="modal-texto" style="color:var(--accent-gold)">' +
-          icono('triangle-alert', 14) + ' El partido de ' + nombre +
-          ' tiene estado "' + (ESTADOS_PARTIDO[p.estado] ? ESTADOS_PARTIDO[p.estado].label : p.estado) +
-          '". Al guardar pasará a "Jugado" con el marcador que ingreses.</p>';
-      }
-      return '';
-    };
+    const aId = c.a.id, bId = c.b.id;
+    const idaLocal = c.ida.local_id, idaVisita = c.ida.visitante_id;
+    const vueltaLocal = c.vuelta.local_id, vueltaVisita = c.vuelta.visitante_id;
+    const n = id => esc(GL.nombreJugador(id));
+    const ficha = slot => '<div class="ec-jugador">' +
+      banderaImg(slot.pais, slot.nombre, 'ec-flag') +
+      '<div><strong>' + esc(slot.nombre) + '</strong><span>' +
+        esc(metaSlot(slot)) + '</span></div></div>';
+
+    const marcadorLeg = (titulo, localId, visitaId, idLocal, idVisita, valorLocal, valorVisita) =>
+      '<section class="ec-leg">' +
+        '<header class="ec-leg-head"><span class="ec-leg-titulo">' + esc(titulo) + '</span>' +
+          '<span class="ec-leg-sede">Local: ' + n(localId) + ' · Visita: ' + n(visitaId) + '</span>' +
+        '</header>' +
+        '<div class="ec-marcador">' +
+          '<label class="ec-input"><span>' + n(localId) + ' <em>local</em></span>' +
+            '<input class="input ec-num" type="number" inputmode="numeric" min="0" max="30" step="1" id="' + idLocal + '" value="' + valorLocal + '"></label>' +
+          '<span class="ec-dash">–</span>' +
+          '<label class="ec-input"><span>' + n(visitaId) + ' <em>visita</em></span>' +
+            '<input class="input ec-num" type="number" inputmode="numeric" min="0" max="30" step="1" id="' + idVisita + '" value="' + valorVisita + '"></label>' +
+        '</div>' +
+      '</section>';
 
     GL.abrirModal({
       titulo: 'Editar resultado del cruce',
+      ancho: 'lg',
+      confirmarDescarto: true,
       cuerpo:
-        '<div class="info-box" style="margin-bottom:12px;padding:10px 14px;background:var(--bg-hover);border-radius:8px;font-size:13px">' +
-          icono('info', 14) + ' El global se calcula sumando ida + vuelta. ' +
-          'El gol de visita se aplica automáticamente si el global empata. ' +
-          '<strong>Los marcadores de ida y vuelta son independientes del partido extra.</strong>' +
+        '<div class="ec-resumen">' + ficha(c.a) +
+          '<span class="ec-vs">VS</span>' + ficha(c.b) +
         '</div>' +
-        estadoAviso(c.ida,    'ida')    +
-        estadoAviso(c.vuelta, 'vuelta') +
-        '<p class="modal-texto" style="font-weight:600;margin-bottom:4px">Partido de ida</p>' +
-        '<div class="campo-row">' +
-          '<label class="campo"><span>' + esc(GL.nombreJugador(c.a)) + ' (local)</span>' +
-            '<input class="input" type="number" min="0" max="30" step="1" id="ec-i-a" value="' + (c.ida.goles_local     ?? 0) + '"></label>' +
-          '<label class="campo"><span>' + esc(GL.nombreJugador(c.b)) + ' (visita)</span>' +
-            '<input class="input" type="number" min="0" max="30" step="1" id="ec-i-b" value="' + (c.ida.goles_visitante ?? 0) + '"></label>' +
+        '<div class="ec-info">' + icono('info', 14) +
+          '<span>El global se calcula sumando <strong>ida + vuelta</strong>. ' +
+          'Si el global empata, se aplican los <strong>goles de visita</strong>. ' +
+          'Si persiste el empate, se juega un <strong>partido extra</strong> en casa del mejor clasificado. ' +
+          'El extra nunca modifica los marcadores de ida ni vuelta.</span>' +
         '</div>' +
-        '<p class="modal-texto" style="font-weight:600;margin-bottom:4px;margin-top:10px">Partido de vuelta</p>' +
-        '<div class="campo-row">' +
-          '<label class="campo"><span>' + esc(GL.nombreJugador(c.b)) + ' (local)</span>' +
-            '<input class="input" type="number" min="0" max="30" step="1" id="ec-v-a" value="' + (c.vuelta.goles_local     ?? 0) + '"></label>' +
-          '<label class="campo"><span>' + esc(GL.nombreJugador(c.a)) + ' (visita)</span>' +
-            '<input class="input" type="number" min="0" max="30" step="1" id="ec-v-b" value="' + (c.vuelta.goles_visitante ?? 0) + '"></label>' +
-        '</div>' +
-        '<div id="ec-preview" style="margin-top:12px;padding:10px;background:var(--bg-hover);border-radius:8px;font-family:var(--gl-font-sans);font-size:15px;text-align:center"></div>',
+        estadoAviso(c.ida, 'ida') + estadoAviso(c.vuelta, 'vuelta') +
+        marcadorLeg('Partido de ida', idaLocal, idaVisita, 'ec-i-local', 'ec-i-visita',
+          c.ida.goles_local ?? 0, c.ida.goles_visitante ?? 0) +
+        marcadorLeg('Partido de vuelta', vueltaLocal, vueltaVisita, 'ec-v-local', 'ec-v-visita',
+          c.vuelta.goles_local ?? 0, c.vuelta.goles_visitante ?? 0) +
+        '<div id="ec-preview" class="ec-preview" aria-live="polite"></div>' +
+        '<div class="ec-criterios">' + icono('list-checks', 14) +
+          '<span>Desempate: 1) global · 2) goles de visita · 3) partido extra en casa del mejor clasificado · ' +
+          '4) si el extra empata, avanza el local por mejor posición regular.</span>' +
+        '</div>',
       acciones:
         '<button type="button" class="btn sec" data-cerrar>Cancelar</button>' +
         '<button type="button" class="btn" id="ec-ok">Guardar resultado</button>',
       onAbrir(fondo, cerrar) {
-        // Vista previa del marcador global en tiempo real
         const preview = fondo.querySelector('#ec-preview');
-        const inputs  = ['#ec-i-a','#ec-i-b','#ec-v-a','#ec-v-b'].map(s => fondo.querySelector(s));
-        const actualizarPreview = () => {
-          const [ia, ib, va, vb] = inputs.map(el => parseInt(el.value, 10));
-          if ([ia,ib,va,vb].some(n => isNaN(n) || n < 0)) { preview.textContent = '—'; return; }
-          const gA = ia + vb, gB = ib + va;
-          const avA = vb, avB = ib; // goles de visita
-          let resultado = 'Global: ' + GL.nombreJugador(c.a) + ' ' + gA + ' - ' + gB + ' ' + GL.nombreJugador(c.b);
-          if (gA > gB)      resultado += '  →  Avanza ' + GL.nombreJugador(c.a);
-          else if (gB > gA) resultado += '  →  Avanza ' + GL.nombreJugador(c.b);
-          else if (avA > avB) resultado += '  →  Gol de visita: avanza ' + GL.nombreJugador(c.a);
-          else if (avB > avA) resultado += '  →  Gol de visita: avanza ' + GL.nombreJugador(c.b);
-          else resultado += '  →  Empate total — se necesitará partido extra';
-          preview.textContent = resultado;
+        const sel = ['#ec-i-local', '#ec-i-visita', '#ec-v-local', '#ec-v-visita'];
+        const inputs = sel.map(s => fondo.querySelector(s));
+
+        const leer = el => {
+          const raw = el ? String(el.value).trim() : '';
+          if (!/^\d{1,2}$/.test(raw)) return null;
+          const val = Number(raw);
+          return val >= 0 && val <= 30 ? val : null;
         };
-        inputs.forEach(el => el.addEventListener('input', actualizarPreview));
+        const golesEn = (localId, visitaId, gl, gv, id) =>
+          id === localId ? gl : (id === visitaId ? gv : 0);
+
+        const actualizarPreview = () => {
+          const [iaL, iaV, vaL, vaV] = inputs.map(leer);
+          if ([iaL, iaV, vaL, vaV].some(v => v === null)) {
+            preview.innerHTML = '<span class="ec-preview-vacio">Completá los cuatro marcadores para ver el global y el clasificado.</span>';
+            return;
+          }
+          const gA = golesEn(idaLocal, idaVisita, iaL, iaV, aId) +
+            golesEn(vueltaLocal, vueltaVisita, vaL, vaV, aId);
+          const gB = golesEn(idaLocal, idaVisita, iaL, iaV, bId) +
+            golesEn(vueltaLocal, vueltaVisita, vaL, vaV, bId);
+          const awayA = (idaVisita === aId ? iaV : 0) + (vueltaVisita === aId ? vaV : 0);
+          const awayB = (idaVisita === bId ? iaV : 0) + (vueltaVisita === bId ? vaV : 0);
+
+          let veredicto, tono;
+          if (gA > gB) { veredicto = 'Clasifica ' + GL.nombreJugador(aId); tono = 'verde'; }
+          else if (gB > gA) { veredicto = 'Clasifica ' + GL.nombreJugador(bId); tono = 'verde'; }
+          else if (awayA > awayB) { veredicto = 'Gol de visita: clasifica ' + GL.nombreJugador(aId); tono = 'verde'; }
+          else if (awayB > awayA) { veredicto = 'Gol de visita: clasifica ' + GL.nombreJugador(bId); tono = 'verde'; }
+          else { veredicto = 'Empate total: se necesitará partido extra'; tono = 'oro'; }
+
+          preview.innerHTML =
+            '<div class="ec-preview-global"><span>Global</span><b>' +
+              esc(GL.nombreJugador(aId)) + ' ' + gA + ' – ' + gB + ' ' + esc(GL.nombreJugador(bId)) + '</b></div>' +
+            '<div class="ec-preview-veredicto ' + tono + '">' + esc(veredicto) + '</div>' +
+            '<div class="ec-preview-detalle">Goles de visita: ' + esc(GL.nombreJugador(aId)) + ' ' +
+              awayA + ' · ' + esc(GL.nombreJugador(bId)) + ' ' + awayB + '</div>';
+        };
+
+        inputs.forEach(el => {
+          if (!el) return;
+          el.addEventListener('input', actualizarPreview);
+          el.addEventListener('focus', () => el.select());
+        });
         actualizarPreview();
 
-        fondo.querySelector('#ec-ok').addEventListener('click', async () => {
-          const btn = fondo.querySelector('#ec-ok');
-          btn.disabled = true;
-          btn.textContent = 'Guardando…';
-
-          const leerNum = selector => {
-            const el  = fondo.querySelector(selector);
-            const raw = el ? el.value.trim() : '';
-            const n   = parseInt(raw, 10);
-            // Entero, entre 0 y 30, sin decimales
-            if (raw === '' || isNaN(n) || n < 0 || n > 30 || String(n) !== raw) return null;
-            return n;
-          };
-          const ia = leerNum('#ec-i-a'), ib = leerNum('#ec-i-b');
-          const va = leerNum('#ec-v-a'), vb = leerNum('#ec-v-b');
-
-          if ([ia, ib, va, vb].some(v => v === null)) {
+        const ok = fondo.querySelector('#ec-ok');
+        ok.addEventListener('click', async () => {
+          const [iaL, iaV, vaL, vaV] = inputs.map(leer);
+          if ([iaL, iaV, vaL, vaV].some(v => v === null)) {
             GL.notificar('Todos los marcadores deben ser números enteros entre 0 y 30.', 'advertencia');
-            btn.disabled = false; btn.textContent = 'Guardar resultado'; return;
+            return;
           }
+          ok.disabled = true;
+          ok.textContent = 'Guardando…';
 
-          // Guardar ida
           const r1 = await sb.from('partidos')
-            .update({ estado: 'jugado', goles_local: ia, goles_visitante: ib })
+            .update({ estado: 'jugado', goles_local: iaL, goles_visitante: iaV })
             .eq('id', c.ida.id);
           if (r1.error) {
             GL.notificar(GL.mensaje(r1.error, 'guardar', 'las eliminatorias'), 'error');
-            btn.disabled = false; btn.textContent = 'Guardar resultado'; return;
+            ok.disabled = false; ok.textContent = 'Guardar resultado'; return;
           }
-
-          // Guardar vuelta — solo si la ida se guardó correctamente
           const r2 = await sb.from('partidos')
-            .update({ estado: 'jugado', goles_local: va, goles_visitante: vb })
+            .update({ estado: 'jugado', goles_local: vaL, goles_visitante: vaV })
             .eq('id', c.vuelta.id);
           if (r2.error) {
-            GL.notificar(GL.mensaje(r2.error, 'guardar', 'la vuelta') + ' La ida ya quedó guardada; comprueba el resultado manualmente.', 'error');
-            btn.disabled = false; btn.textContent = 'Guardar resultado'; return;
+            GL.notificar(GL.mensaje(r2.error, 'guardar', 'la vuelta') +
+              ' La ida ya quedó guardada; comprobá el resultado manualmente.', 'error');
+            ok.disabled = false; ok.textContent = 'Guardar resultado'; return;
           }
 
           cerrar();
@@ -544,7 +1028,6 @@
   /* GENERAR SIGUIENTE RONDA                                             */
   /* ------------------------------------------------------------------ */
   async function generarSiguiente(root) {
-    // Guardia anti-doble-clic / anti-concurrencia en memoria
     if (_generando) { GL.notificar('Ya se está generando una ronda. Esperá un momento.', 'advertencia'); return; }
     if (!(await GL.asegurarAdmin(root))) return;
 
@@ -555,40 +1038,21 @@
     try {
       const gid = GL.grupos()[0] && GL.grupos()[0].id;
       if (!gid) { GL.notificar('No hay grupo para almacenar los cruces.', 'error'); return; }
-      const S = Mod.seeds;
-      if (!S || !S.A || !S.B || S.A.length < 6 || S.B.length < 6) {
+      if (!Mod.seeds || !Mod.seeds.A || !Mod.seeds.B ||
+          Mod.seeds.A.length < 6 || Mod.seeds.B.length < 6) {
         GL.notificar('Se necesitan exactamente 6 clasificados por grupo para armar el bracket.', 'error'); return;
       }
 
-      let cruces = null, fase = null, claveBase = null;
-
-      if (!partidosDe(BASE.previa).length) {
-        claveBase = 'previa'; fase = 'Ronda previa';
-        cruces = [
-          [S.A[2], S.B[5]], [S.A[3], S.B[4]],
-          [S.A[4], S.B[3]], [S.A[5], S.B[2]]
-        ];
-      } else if (!partidosDe(BASE.cuartos).length && ganadores(BASE.previa).length === 4) {
-        claveBase = 'cuartos'; fase = 'Cuartos de final';
-        const w = ganadores(BASE.previa);
-        cruces = [[S.A[0], w[0]], [S.A[1], w[1]], [S.B[0], w[2]], [S.B[1], w[3]]];
-      } else if (!partidosDe(BASE.semis).length && ganadores(BASE.cuartos).length === 4) {
-        claveBase = 'semis'; fase = 'Semifinales';
-        const w = ganadores(BASE.cuartos);
-        cruces = [[w[0], w[1]], [w[2], w[3]]];
-      } else if (!partidosDe(BASE.final).length && ganadores(BASE.semis).length === 2) {
-        claveBase = 'final'; fase = 'Final';
-        const w = ganadores(BASE.semis);
-        cruces = [[w[0], w[1]]];
+      const modelo = construirModelo();
+      const plan = planificarSiguiente(modelo, Mod.seeds);
+      if (plan.error) { GL.notificar(plan.error, 'advertencia'); return; }
+      if (!plan.cruces || !plan.cruces.length || plan.cruces.some(par => !par[0] || !par[1])) {
+        GL.notificar('Todavía no están definidos todos los jugadores de la ronda.', 'advertencia'); return;
       }
 
-      if (!cruces) {
-        GL.notificar('Completá los resultados de la ronda anterior para generar la siguiente.', 'advertencia'); return;
-      }
+      const base = BASE[plan.fase];
 
-      const base = BASE[claveBase];
-
-      // Re-verificar en base de datos que la ronda aún no existe (protección concurrencia)
+      // Re-verificar en base de datos que la ronda aún no existe (concurrencia).
       const { data: yaExisten, error: errVerif } = await sb.from('partidos').select('id')
         .eq('torneo_id', GL.torneo().id).gte('jornada', base).lte('jornada', base + 1).limit(1);
       if (errVerif) {
@@ -598,20 +1062,10 @@
         GL.notificar('Esta ronda ya fue generada. Revisá los partidos existentes antes de regenerar.', 'error'); return;
       }
 
-      // Construir todos los partidos de ida y vuelta
-      const rows = [];
-      cruces.forEach(([a, b]) => {
-        rows.push({
-          torneo_id: GL.torneo().id, grupo_id: gid, jornada: base,
-          local_id: a, visitante_id: b,
-          goles_local: 0, goles_visitante: 0, estado: 'pendiente'
-        });
-        rows.push({
-          torneo_id: GL.torneo().id, grupo_id: gid, jornada: base + 1,
-          local_id: b, visitante_id: a,
-          goles_local: 0, goles_visitante: 0, estado: 'pendiente'
-        });
-      });
+      const rows = construirFilas(plan.fase, plan.cruces, gid, GL.torneo().id);
+      if (rows.length !== plan.cruces.length * 2) {
+        GL.notificar('Faltan jugadores para completar la ronda.', 'advertencia'); return;
+      }
 
       const { error, data: insertados } = await sb.from('partidos').insert(rows).select('id');
       if (error) {
@@ -619,18 +1073,31 @@
       }
       if (!insertados || insertados.length !== rows.length) {
         GL.notificar(
-          'La ronda se generó parcialmente (' + (insertados ? insertados.length : 0) + ' de ' + rows.length + ' partidos). Revisá la base de datos.',
-          'advertencia'); return;
+          'La ronda se generó parcialmente (' + (insertados ? insertados.length : 0) +
+          ' de ' + rows.length + ' partidos). Revisá la base de datos.', 'advertencia'); return;
       }
 
-      GL.notificar(fase + ' generada: ' + cruces.length + ' cruces (' + insertados.length + ' partidos).', 'exito');
+      GL.notificar(
+        FASES.find(f => f.key === plan.fase).titulo + ' generada: ' +
+        plan.cruces.length + ' cruces (' + insertados.length + ' partidos).', 'exito');
       Mod.render(root);
     } finally {
-      // Siempre liberar la guardia, incluso si hubo error
       _generando = false;
       if (btnGen) btnGen.disabled = false;
     }
   }
+
+  /* ------------------------------------------------------------------ */
+  /* EXPOSICIÓN PARA PRUEBAS Y REGISTRO                                  */
+  /* ------------------------------------------------------------------ */
+  Mod._test = {
+    BASE, ORDEN, FASES,
+    OFICIAL_PLAYIN, OFICIAL_CUARTOS, OFICIAL_SEMIS, OFICIAL_FINAL,
+    clave, idSeed, nombrePartida, nombreCuarto, nombreSemi,
+    calcularResultadoCruce, construirCruce, construirModelo, calcularSeeds,
+    planificarSiguiente, construirFilas, estadoGeneral, calcularTercero,
+    htmlBracket, htmlCruce, htmlSlot, jornadaExtraPara, buscarPartidosPar
+  };
 
   Modulos.eliminatorias = Mod;
 })();

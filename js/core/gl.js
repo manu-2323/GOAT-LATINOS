@@ -168,6 +168,7 @@ const GL = {
   exportarInformeEstadisticas(informe, nombre) { return GL._delegarExport('exportarInformeEstadisticas', [informe, nombre]); },
   exportarPerfil(jugadorId, nombre) { return GL._delegarExport('exportarPerfil', [jugadorId, nombre]); },
   exportarPartidosHoy(grupoId, nombre) { return GL._delegarExport('exportarPartidosHoy', [grupoId, nombre]); },
+  exportarEliminatorias(modelo, nombre) { return GL._delegarExport('exportarEliminatorias', [modelo, nombre]); },
 
   /* ---------- Países dinámicos (tabla `paises`) ---------- */
   async cargarPaises(force) {
